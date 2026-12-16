@@ -129,7 +129,13 @@ type Cleared struct {
 	Changed bool // false if the call changed nothing
 }
 
-type service struct{ store ShoppingList }
+type service struct {
+	store ShoppingList
+	// once and id make the changes of this value apply only once; used by
+	// Sync, which makes a service per operation.
+	once OnceList
+	id   OpID
+}
 
 // NewService returns the shopping use cases on store.
 func NewService(store ShoppingList) Service { return &service{store: store} }
@@ -228,7 +234,15 @@ func (s *service) ClearChecked(ctx context.Context) (Cleared, error) {
 // worked out still counts, with changed false.
 func (s *service) update(ctx context.Context, change func(List) (List, error)) (changed bool, err error) {
 	for try := 1; ; try++ {
-		err := s.store.Update(ctx, change)
+		var err error
+		if s.id.IsZero() {
+			err = s.store.Update(ctx, change)
+		} else {
+			var applied bool
+			if applied, err = s.once.UpdateOnce(ctx, s.id, change); err == nil && !applied {
+				return false, errDuplicate
+			}
+		}
 		switch {
 		case errors.Is(err, ErrNoChange):
 			return false, nil

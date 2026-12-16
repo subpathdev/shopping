@@ -182,3 +182,41 @@ func TestServiceOnSQLite(t *testing.T) {
 		t.Errorf("clear %+v %v", cleared, err)
 	}
 }
+
+func TestUpdateOnce(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "shopping.db"))
+	id, _ := shopping.ParseOpID("op-00000001")
+	add := func(shopping.List) (shopping.List, error) {
+		return shopping.RestoreList([]shopping.Item{it(t, "milk", "", "")}, nil)
+	}
+	if applied, err := s.UpdateOnce(ctx, id, add); !applied || err != nil {
+		t.Fatalf("first: %v %v", applied, err)
+	}
+	// Removed again meanwhile, the same operation must not come back.
+	if err := s.Update(ctx, set(nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if applied, err := s.UpdateOnce(ctx, id, func(l shopping.List) (shopping.List, error) { called = true; return l, nil }); applied || err != nil || called {
+		t.Errorf("replay: %v %v %v", applied, err, called)
+	}
+	if l, _ := s.Load(ctx); len(l.Open()) != 0 {
+		t.Errorf("replay changed the list: %v", l.Open())
+	}
+	// An operation with nothing to do is still remembered; a failed one is not.
+	nop, _ := shopping.ParseOpID("op-00000002")
+	if applied, err := s.UpdateOnce(ctx, nop, func(shopping.List) (shopping.List, error) { return nil, shopping.ErrNoChange }); !applied || !errors.Is(err, shopping.ErrNoChange) {
+		t.Errorf("no change: %v %v", applied, err)
+	}
+	if applied, _ := s.UpdateOnce(ctx, nop, add); applied {
+		t.Error("a no-change operation was applied twice")
+	}
+	bad, _ := shopping.ParseOpID("op-00000003")
+	boom := errors.New("boom")
+	if _, err := s.UpdateOnce(ctx, bad, func(shopping.List) (shopping.List, error) { return nil, boom }); !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if applied, err := s.UpdateOnce(ctx, bad, add); !applied || err != nil {
+		t.Errorf("retry of a failed operation: %v %v", applied, err)
+	}
+}

@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # The generated API code must match api/openapi.yaml.
+      - run: go generate ./... && git diff --exit-code
       - run: go vet ./...
       - run: go test -race ./...
 

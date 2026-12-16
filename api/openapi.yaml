@@ -1,0 +1,173 @@
+openapi: 3.0.3
+info:
+  title: shopping
+  version: 0.1.0
+  description: >
+    The shopping list of the home lab (ADR-0027). The service has no login of
+    its own: the gateway in front of it checks who may call it.
+servers:
+  - url: /
+paths:
+  /api/v1/list:
+    get:
+      operationId: getList
+      summary: The list, open items grouped by category
+      parameters:
+        - name: category
+          in: query
+          description: Only this category, ignoring case.
+          schema: { type: string }
+        - name: include_bought
+          in: query
+          description: Also return the bought items.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The list
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/List" }
+        "400": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/sync:
+    post:
+      operationId: sync
+      summary: Apply queued operations, then return the list
+      description: >
+        A client that was offline sends its queue. Every operation has an ID the
+        client chose; an operation is applied at most once, so the whole queue
+        can be sent again after a lost answer. An operation that is wrong is
+        reported as rejected and does not stop the others; the client drops it.
+        The answer always holds the list including the bought items.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncRequest" }
+      responses:
+        "200":
+          description: One result per operation, and the list after them
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: The call was not applied
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Item:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "One line, no ( ) [ ]." }
+        quantity: { type: string, description: Free text such as 2 or 1 kg. }
+        category: { type: string, description: "Default Other." }
+    ListedItem:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        quantity: { type: string }
+    Group:
+      type: object
+      required: [category, items]
+      properties:
+        category: { type: string }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ListedItem" }
+    List:
+      type: object
+      required: [open]
+      properties:
+        open:
+          type: array
+          items: { $ref: "#/components/schemas/Group" }
+        bought:
+          type: array
+          description: Only with include_bought, and always in a sync answer. Bought items have no category.
+          items: { $ref: "#/components/schemas/ListedItem" }
+    OperationType:
+      type: string
+      enum: [add, check, remove, clear]
+    Operation:
+      type: object
+      required: [id, type]
+      properties:
+        id:
+          type: string
+          description: Chosen by the client, 8 to 64 letters, digits, - or _.
+        type: { $ref: "#/components/schemas/OperationType" }
+        items:
+          type: array
+          description: For add, 1 to 50.
+          items: { $ref: "#/components/schemas/Item" }
+        names:
+          type: array
+          description: For check and remove, 1 to 50, as a person says them.
+          items: { type: string }
+    SyncRequest:
+      type: object
+      required: [operations]
+      properties:
+        operations:
+          type: array
+          description: 1 to 100, applied in order.
+          items: { $ref: "#/components/schemas/Operation" }
+    AddedItem:
+      type: object
+      required: [item, outcome]
+      properties:
+        item: { $ref: "#/components/schemas/Item" }
+        outcome: { type: string, enum: [added, already_listed, updated] }
+        previous_quantity: { type: string }
+    MatchedName:
+      type: object
+      required: [name, outcome]
+      properties:
+        name: { type: string }
+        outcome: { type: string, enum: [checked, removed, already_bought, not_found, ambiguous] }
+        items:
+          type: array
+          description: The items changed; for ambiguous the candidates.
+          items: { $ref: "#/components/schemas/ListedItem" }
+    OperationResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [applied, duplicate, rejected]
+          description: >
+            applied: done (see changed). duplicate: applied before, nothing was
+            done. rejected: wrong for ever, drop it (see error).
+        changed: { type: boolean, description: False if the operation found nothing to change. }
+        error: { type: string }
+        added:
+          type: array
+          items: { $ref: "#/components/schemas/AddedItem" }
+        matched:
+          type: array
+          items: { $ref: "#/components/schemas/MatchedName" }
+        cleared:
+          type: array
+          items: { $ref: "#/components/schemas/ListedItem" }
+    SyncResponse:
+      type: object
+      required: [results, list]
+      properties:
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/OperationResult" }
+        list: { $ref: "#/components/schemas/List" }

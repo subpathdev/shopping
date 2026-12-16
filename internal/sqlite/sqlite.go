@@ -19,7 +19,7 @@ import (
 
 // Store is the list in a database file.
 type Store interface {
-	shopping.ShoppingList
+	shopping.OnceList
 	// Backup writes a consistent copy of the database to dest, a file that
 	// must not exist yet. Open it as a database to restore.
 	Backup(ctx context.Context, dest string) error
@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS items (
 	quantity TEXT NOT NULL,
 	category TEXT NOT NULL,
 	state    TEXT NOT NULL CHECK (state IN ('open', 'bought'))
+) STRICT;
+-- The operation IDs of clients that were applied; only the newest are kept.
+CREATE TABLE IF NOT EXISTS applied_ops (
+	id TEXT NOT NULL PRIMARY KEY
 ) STRICT;
 -- An item is open once, whatever its case; bought items may repeat.
 CREATE UNIQUE INDEX IF NOT EXISTS items_open_name ON items (lower(name)) WHERE state = 'open';
@@ -68,22 +72,55 @@ func (s *store) Load(ctx context.Context) (shopping.List, error) {
 	return load(ctx, s.db)
 }
 
+// keepOps is how many applied operation IDs are remembered.
+const keepOps = 10000
+
 func (s *store) Update(ctx context.Context, change func(shopping.List) (shopping.List, error)) error {
+	_, err := s.update(ctx, shopping.OpID{}, change)
+	return err
+}
+
+func (s *store) UpdateOnce(ctx context.Context, id shopping.OpID, change func(shopping.List) (shopping.List, error)) (bool, error) {
+	return s.update(ctx, id, change)
+}
+
+// update runs change in one transaction. With an id it records the id first
+// and does nothing if it is there already; the id is kept even if change has
+// nothing to do.
+func (s *store) update(ctx context.Context, id shopping.OpID, change func(shopping.List) (shopping.List, error)) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if !id.IsZero() {
+		res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO applied_ops (id) VALUES (?)", id.String())
+		if err != nil {
+			return false, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM applied_ops WHERE rowid <= (SELECT max(rowid) FROM applied_ops) - ?", keepOps); err != nil {
+			return false, err
+		}
+	}
 	cur, err := load(ctx, tx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	next, err := change(cur)
+	if errors.Is(err, shopping.ErrNoChange) && !id.IsZero() {
+		if cerr := tx.Commit(); cerr != nil {
+			return true, cerr
+		}
+		return true, err
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM items"); err != nil {
-		return err
+		return false, err
 	}
 	pos := 0
 	insert := func(state string, it shopping.Item) error {
@@ -94,15 +131,15 @@ func (s *store) Update(ctx context.Context, change func(shopping.List) (shopping
 	}
 	for _, it := range next.Open() {
 		if err := insert("open", it); err != nil {
-			return err
+			return false, err
 		}
 	}
 	for _, it := range next.Bought() {
 		if err := insert("bought", it); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 func (s *store) Backup(ctx context.Context, dest string) error {
