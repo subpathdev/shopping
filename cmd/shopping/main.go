@@ -1,8 +1,8 @@
 // Command shopping is the shopping list service: the list in SQLite, an HTTP
-// API and, later, a phone-friendly web app and MCP tools on top of it
-// (ADR-0027).
+// API on one port and MCP tools on another and, later, a phone-friendly web
+// app (ADR-0027).
 //
-//	shopping [serve]   run the HTTP API
+//	shopping [serve]   run both endpoints
 //	shopping version
 package main
 
@@ -21,6 +21,7 @@ import (
 
 	"github.com/subpathdev/shopping/internal/config"
 	"github.com/subpathdev/shopping/internal/httpapi"
+	"github.com/subpathdev/shopping/internal/mcpserver"
 	"github.com/subpathdev/shopping/internal/shopping"
 	"github.com/subpathdev/shopping/internal/sqlite"
 )
@@ -49,7 +50,10 @@ func main() {
 }
 
 func serve(log *slog.Logger) error {
-	cfg := config.Load(os.Getenv)
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a, err := newApp(ctx, cfg, log)
@@ -66,6 +70,7 @@ type app struct {
 	log *slog.Logger
 	db  sqlite.Store
 	api http.Handler
+	mcp http.Handler
 }
 
 func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, error) {
@@ -76,32 +81,48 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 	if err != nil {
 		return nil, err
 	}
-	return &app{cfg: cfg, log: log, db: db, api: httpapi.New(shopping.NewService(db), shopping.NewSync(db), log)}, nil
+	svc := shopping.NewService(db)
+	return &app{
+		cfg: cfg, log: log, db: db,
+		api: httpapi.New(svc, shopping.NewSync(db), log),
+		mcp: mcpserver.New(svc, version, log).Handler(),
+	}, nil
 }
 
-// run serves the API until ctx ends or the server fails.
+// run serves both endpoints until ctx ends or one of them fails.
 func (a *app) run(ctx context.Context) error {
-	srv := &http.Server{Addr: a.cfg.Addr, Handler: a.api, ReadHeaderTimeout: 10 * time.Second}
-	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+	servers := []*http.Server{
+		{Addr: a.cfg.Addr, Handler: a.api, ReadHeaderTimeout: 10 * time.Second},
+		{Addr: a.cfg.MCPAddr, Handler: a.mcp, ReadHeaderTimeout: 10 * time.Second},
 	}
-	a.log.Info("shopping started", "version", version, "addr", l.Addr().String(), "db", a.cfg.DBFile)
-	errc := make(chan error, 1)
-	go func() {
-		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errc <- fmt.Errorf("serve: %w", err)
+	errc := make(chan error, len(servers))
+	for _, srv := range servers {
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
 		}
-	}()
+		a.log.Info("listening", "addr", l.Addr().String())
+		go func() {
+			if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errc <- fmt.Errorf("serve %s: %w", srv.Addr, err)
+			}
+		}()
+	}
+	a.log.Info("shopping started", "version", version, "api_addr", a.cfg.Addr, "mcp_addr", a.cfg.MCPAddr, "db", a.cfg.DBFile)
+	var err error
 	select {
 	case <-ctx.Done():
 	case err = <-errc:
 	}
-	// A change in progress should still finish.
+	// A change in progress should still finish. Open event streams never
+	// become idle, so close what is left.
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 	defer cancel()
-	if serr := srv.Shutdown(shutdown); serr != nil {
-		_ = srv.Close()
+	for _, srv := range servers {
+		if serr := srv.Shutdown(shutdown); serr != nil {
+			a.log.Warn("shutdown", "addr", srv.Addr, "err", serr.Error())
+			_ = srv.Close()
+		}
 	}
 	return err
 }

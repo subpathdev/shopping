@@ -1,0 +1,451 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Add items to the shopping list, several in one call (name, optional quantity and category). An item that is already open is never added twice: it is reported as already_listed, and a quantity passed for it replaces the old one (updated). Quantities are free text and never added up; the category defaults to Other. The list is not the task list: use this, not add_task, for things to buy.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "description": "The items to add, in one call.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "description": "Group such as Dairy or Drinks. Default Other.",
+                "type": "string"
+              },
+              "name": {
+                "description": "What to buy, e.g. milk. No parentheses or brackets.",
+                "type": "string"
+              },
+              "quantity": {
+                "description": "Free text such as 2 or 1 kg, never added up. For an item that is already on the list it replaces the old quantity.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "name": "add_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "results": {
+          "description": "One entry per item, in the order given.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "item": {
+                "additionalProperties": false,
+                "description": "The item as it is on the list now.",
+                "properties": {
+                  "category": {
+                    "description": "Absent for bought items, which keep no category.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "quantity": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "outcome": {
+                "description": "added, already_listed (nothing changed) or updated (its quantity was replaced).",
+                "type": "string"
+              },
+              "previous_quantity": {
+                "description": "The replaced quantity, only for updated.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "item",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Tick items off the shopping list as bought, several names in one call. A name matches an open item by its exact name (ignoring case) or as part of exactly one item name. A name that fits several items or none is reported (ambiguous with its candidates, or not_found) and changes nothing; the other names still apply.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "names": {
+          "description": "Item names as the user says them, ignoring case. An exact name wins, otherwise the text must be part of exactly one item name.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "name": "check_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "results": {
+          "description": "One entry per name, in the order given. The names that matched are applied even if others did not.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "description": "The items changed; for ambiguous the candidates, for already_bought the bought items.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "category": {
+                      "description": "Absent for bought items, which keep no category.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "name": {
+                "description": "The name as passed.",
+                "type": "string"
+              },
+              "outcome": {
+                "description": "checked or removed; already_bought (check_items only); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Empty the bought items of the shopping list after a shopping trip. Returns what was removed.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "clear_checked",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "cleared": {
+          "description": "The bought items that were removed.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "description": "Absent for bought items, which keep no category.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "cleared",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the shopping list: the open items grouped by category, optionally only one category, and the bought items with include_bought. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "Only this category (ignoring case). Empty: all.",
+          "type": "string"
+        },
+        "include_bought": {
+          "description": "Also list the bought items. Default false.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bought": {
+          "description": "Only with include_bought.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "description": "Absent for bought items, which keep no category.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "open": {
+          "description": "The items still to buy, grouped by category.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "category": {
+                      "description": "Absent for bought items, which keep no category.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              }
+            },
+            "required": [
+              "category",
+              "items"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "open"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Delete items from the shopping list, open or bought, several names in one call; the names match as in check_items. Ambiguous or unknown names are reported and change nothing; the others still apply.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "names": {
+          "description": "Item names as the user says them, ignoring case. An exact name wins, otherwise the text must be part of exactly one item name.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "name": "remove_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "results": {
+          "description": "One entry per name, in the order given. The names that matched are applied even if others did not.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "description": "The items changed; for ambiguous the candidates, for already_bought the bought items.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "category": {
+                      "description": "Absent for bought items, which keep no category.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "name": {
+                "description": "The name as passed.",
+                "type": "string"
+              },
+              "outcome": {
+                "description": "checked or removed; already_bought (check_items only); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  }
+]
