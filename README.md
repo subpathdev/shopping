@@ -4,14 +4,15 @@ The shopping list service (ADR-0027 in the private notes): the list in SQLite,
 an HTTP API (OpenAPI first), an offline-first web app (PWA) for the shop, and
 MCP tools so Claude (chat, voice, Code) uses the same list.
 
-Status: scaffold only. Nothing here serves a list yet.
+Status: the domain is in place; storage, API, MCP tools and the web app are not.
 
 ## Plan
 
-1. Domain `internal/shopping`: item values, duplicate and matching rules, the
-   `Service` use cases and the `ShoppingList` port. Taken from the first version
-   in the `notes-mcp` branch `feat/shopping-list-tools`, without its
-   Git/Markdown parts.
+1. Domain `internal/shopping` (done): item values, duplicate and matching
+   rules, the `Service` use cases and the `ShoppingList` port. Taken from the
+   first version in the `notes-mcp` branch `feat/shopping-list-tools`, without
+   its Git and Markdown parts (no client name, no commit message; a result says
+   `Changed`).
 2. Adapter `internal/sqlite`: the port on a SQLite file, with a backup and a
    tested restore (ADR-0007).
 3. Transport `internal/httpapi` from an OpenAPI spec, and `internal/mcp` with
@@ -20,6 +21,13 @@ Status: scaffold only. Nothing here serves a list yet.
    adds, and syncs when there is signal again.
 5. Dockerfile, image and release jobs in CI, Pocket ID API and gateway routes
    in the lab repos.
+
+## Code layout
+
+| Path | Contents |
+| :--- | :--- |
+| `internal/shopping` | Domain: `Name`, `Quantity`, `Category`, `Item`, `List`, the `Service` and the `ShoppingList` port; matching and duplicate rules |
+| `cmd/shopping` | Thin `main` |
 
 ## Development
 
