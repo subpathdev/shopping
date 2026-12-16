@@ -1,0 +1,10 @@
+# Keys and local data never go into Git.
+.env
+data/
+*.db
+*.db-*
+*.key
+id_*
+
+# Build output
+/shopping
