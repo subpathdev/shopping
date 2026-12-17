@@ -1,28 +1,147 @@
 // Command shopping is the shopping list service: the list in SQLite, an HTTP
-// API and a phone-friendly web app on top of it, and MCP tools for Claude
-// (ADR-0027).
+// API and the phone web app (PWA) on one port and the MCP tools on another
+// (ADR-0027, ADR-0028).
 //
+//	shopping [serve]   run both endpoints
 //	shopping version
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/subpathdev/shopping/internal/config"
+	"github.com/subpathdev/shopping/internal/httpapi"
+	"github.com/subpathdev/shopping/internal/mcpserver"
+	"github.com/subpathdev/shopping/internal/shopping"
+	"github.com/subpathdev/shopping/internal/sqlite"
+	"github.com/subpathdev/shopping/internal/webapp"
 )
 
 // version is set at build time.
 var version = "dev"
 
 func main() {
-	cmd := "version"
+	cmd := "serve"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
 	}
+	var err error
 	switch cmd {
+	case "serve":
+		err = serve(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintf(os.Stderr, "error: unknown command %q (use version)\n", cmd)
+		err = fmt.Errorf("unknown command %q (use serve or version)", cmd)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+func serve(log *slog.Logger) error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	a, err := newApp(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = a.db.Close() }()
+	return a.run(ctx)
+}
+
+// app holds the parts of the service.
+type app struct {
+	cfg config.Config
+	log *slog.Logger
+	db  sqlite.Store
+	api http.Handler
+	mcp http.Handler
+}
+
+func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, error) {
+	if err := os.MkdirAll(filepath.Dir(cfg.DBFile), 0o750); err != nil {
+		return nil, fmt.Errorf("create the data directory: %w", err)
+	}
+	db, err := sqlite.Open(ctx, cfg.DBFile)
+	if err != nil {
+		return nil, err
+	}
+	var clock systemClock
+	set := shopping.Settings{DefaultLanguage: cfg.DefaultLanguage, Location: cfg.Location}
+	web, err := webapp.Handler()
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("web app: %w", err)
+	}
+	svc := shopping.NewService(db, clock, set)
+	// The API and /healthz are the API's; everything else is the web app.
+	api := httpapi.New(svc, shopping.NewSync(db, clock, set), log)
+	root := http.NewServeMux()
+	root.Handle("/api/", api)
+	root.Handle("/healthz", api)
+	root.Handle("/", web)
+	return &app{
+		cfg: cfg, log: log, db: db,
+		api: root,
+		mcp: mcpserver.New(svc, version, log).Handler(),
+	}, nil
+}
+
+// systemClock is the real time.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+// run serves both endpoints until ctx ends or one of them fails.
+func (a *app) run(ctx context.Context) error {
+	servers := []*http.Server{
+		{Addr: a.cfg.Addr, Handler: a.api, ReadHeaderTimeout: 10 * time.Second},
+		{Addr: a.cfg.MCPAddr, Handler: a.mcp, ReadHeaderTimeout: 10 * time.Second},
+	}
+	errc := make(chan error, len(servers))
+	for _, srv := range servers {
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		a.log.Info("listening", "addr", l.Addr().String())
+		go func() {
+			if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errc <- fmt.Errorf("serve %s: %w", srv.Addr, err)
+			}
+		}()
+	}
+	a.log.Info("shopping started", "version", version, "api_addr", a.cfg.Addr, "mcp_addr", a.cfg.MCPAddr, "db", a.cfg.DBFile)
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-errc:
+	}
+	// A change in progress should still finish. Open event streams never
+	// become idle, so close what is left.
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+	defer cancel()
+	for _, srv := range servers {
+		if serr := srv.Shutdown(shutdown); serr != nil {
+			a.log.Warn("shutdown", "addr", srv.Addr, "err", serr.Error())
+			_ = srv.Close()
+		}
+	}
+	return err
 }
