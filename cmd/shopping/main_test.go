@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/subpathdev/shopping/internal/config"
 )
@@ -100,5 +105,94 @@ func TestServiceEndToEnd(t *testing.T) {
 func TestVersionDefault(t *testing.T) {
 	if version != "dev" {
 		t.Errorf("version %q", version)
+	}
+}
+
+var update = flag.Bool("update", false, "rewrite the tools/list snapshot")
+
+func connect(t *testing.T, a *app) *mcp.ClientSession {
+	t.Helper()
+	srv := httptest.NewServer(a.mcp)
+	t.Cleanup(srv.Close)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil).
+		Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: http.DefaultClient}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// TestToolsMatchSnapshot keeps api/mcp-tools.json, the API definition the lab
+// catalog shows, equal to what tools/list returns.
+func TestToolsMatchSnapshot(t *testing.T) {
+	a, srv := start(t, t.TempDir())
+	defer srv.Close()
+	defer func() { _ = a.db.Close() }()
+	res, err := connect(t, a).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.MarshalIndent(res.Tools, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	path := filepath.Join("..", "..", "api", "mcp-tools.json")
+	if *update {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("tools/list differs from %s. If the change is intended, run\n\tgo test ./cmd/shopping -update\nand review the diff.", path)
+	}
+	if len(res.Tools) != 8 {
+		t.Errorf("%d tools, ADR-0027 has eight", len(res.Tools))
+	}
+}
+
+// The tools and the HTTP API work on the same data: items added by voice
+// show in the API, what the phone ticked off is bought for the tools, and a
+// category made by voice is known to both.
+func TestToolsAndAPIShareTheList(t *testing.T) {
+	a, srv := start(t, t.TempDir())
+	defer srv.Close()
+	defer func() { _ = a.db.Close() }()
+	cs := connect(t, a)
+	call := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %v", tool, res, err)
+		}
+		return res.StructuredContent.(map[string]any)
+	}
+	out := call("save_category", map[string]any{"names": map[string]any{"de": []string{"Tierbedarf"}, "en": []string{"pet shop"}}})
+	if out["outcome"] != "created" {
+		t.Fatalf("save_category: %v", out)
+	}
+	out = call("add_items", map[string]any{"items": []map[string]any{
+		{"name": "milk", "category": "Supermarkt", "buy_on": "2026-12-19"}, {"name": "butter", "category": "supermarket"}, {"name": "nutmeg"}, {"name": "leash", "category": "pet shop"}}})
+	if out["changed"] != true || len(out["results"].([]any)) != 4 {
+		t.Fatalf("add: %v", out)
+	}
+	got := post(t, srv.URL+"/api/v1/sync", `{"operations":[{"id":"op-000001","type":"check","names":["butter"]}]}`)
+	if !strings.Contains(got, `"outcome":"checked"`) || !strings.Contains(got, `"Tierbedarf"`) {
+		t.Fatalf("sync: %s", got)
+	}
+	listed := call("list_items", map[string]any{"include_bought": true, "language": "en"})
+	if len(listed["open"].([]any)) != 3 || len(listed["bought"].([]any)) != 1 {
+		t.Errorf("list: %v", listed)
+	}
+	if out := call("check_items", map[string]any{"names": []string{"mil", "bread"}}); out["changed"] != true {
+		t.Errorf("check: %v", out)
+	}
+	if out := call("clear_bought", map[string]any{}); len(out["cleared"].([]any)) != 2 {
+		t.Errorf("clear: %v", out)
 	}
 }

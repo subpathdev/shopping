@@ -1,0 +1,1012 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Add items to the shopping list, several in one call: name, optional quantity, category and buy_on date (YYYY-MM-DD). The category is a name or alias in any language (\"Supermarkt\", \"supermarket\", \"Aldi\") or its ID. An unknown category does not lose the item: it is added without a category and reported as unknown_category together with the known categories; fix it with update_items. An item that is already open is never added twice: it is reported as already_listed, and a quantity, category or date passed for it replaces the old one (updated). Quantities are free text and never added up. The list is not the task list: use this, not add_task, for things to buy.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "description": "The items to add, in one call.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "buy_on": {
+                "description": "The day to buy it, YYYY-MM-DD. Empty: whenever.",
+                "type": "string"
+              },
+              "category": {
+                "description": "The kind of shop: a category name or alias in any language (Supermarkt, supermarket, Aldi) or its ID. Empty: none yet.",
+                "type": "string"
+              },
+              "name": {
+                "description": "What to buy, e.g. milk, as the user says it. Not translated.",
+                "type": "string"
+              },
+              "quantity": {
+                "description": "Free text such as 2 or 1 kg, never added up. For an item that is already on the list it replaces the old quantity.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "name": "add_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "known_categories": {
+          "description": "Only if a category was unknown.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "aliases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "id": {
+                "type": "integer"
+              },
+              "language": {
+                "description": "The language name and aliases are in.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name in the language.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "language"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "results": {
+          "description": "One entry per item, in the order given.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "before": {
+                "additionalProperties": false,
+                "description": "The item as it was, only for updated.",
+                "properties": {
+                  "buy_on": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "description": "Display name of the category, absent if it has none.",
+                    "type": "string"
+                  },
+                  "category_id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "overdue": {
+                    "description": "An open item whose buy_on date is before today.",
+                    "type": "boolean"
+                  },
+                  "quantity": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              },
+              "item": {
+                "additionalProperties": false,
+                "description": "The item as it is on the list now.",
+                "properties": {
+                  "buy_on": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "description": "Display name of the category, absent if it has none.",
+                    "type": "string"
+                  },
+                  "category_id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "overdue": {
+                    "description": "An open item whose buy_on date is before today.",
+                    "type": "boolean"
+                  },
+                  "quantity": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "outcome": {
+                "description": "added, already_listed (nothing changed) or updated (quantity, category or date replaced).",
+                "type": "string"
+              },
+              "unknown_category": {
+                "description": "The category that was named and does not exist. The item has none (or keeps its old one): see known_categories.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "item",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Tick items off the shopping list as bought, several names in one call. A name matches an open item by its exact name (ignoring case) or as part of exactly one item name. A name that fits several items or none is reported (ambiguous with its candidates, or not_found) and changes nothing; the other names still apply.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "names": {
+          "description": "Item names as the user says them, ignoring case. An exact name wins, otherwise the text must be part of exactly one item name.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "name": "check_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "known_categories": {
+          "description": "Only if a category was unknown.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "aliases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "id": {
+                "type": "integer"
+              },
+              "language": {
+                "description": "The language name and aliases are in.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name in the language.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "language"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "results": {
+          "description": "One entry per name, in the order given. The names that matched are applied even if others did not.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "description": "The items changed; for ambiguous the candidates, for already_bought the bought items.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "buy_on": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "description": "Display name of the category, absent if it has none.",
+                      "type": "string"
+                    },
+                    "category_id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "overdue": {
+                      "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "name": {
+                "description": "The name as passed.",
+                "type": "string"
+              },
+              "outcome": {
+                "description": "checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "After a shopping trip, archive the bought items of one category or of all categories. They disappear from the list; the history is kept. Returns what was cleared.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "Only the bought items of this category (name, alias or ID). Empty: all.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "clear_bought",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "cleared": {
+          "description": "The bought items that were archived.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "buy_on": {
+                "type": "string"
+              },
+              "category": {
+                "description": "Display name of the category, absent if it has none.",
+                "type": "string"
+              },
+              "category_id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "overdue": {
+                "description": "An open item whose buy_on date is before today.",
+                "type": "boolean"
+              },
+              "quantity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "cleared",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the known shop categories with ID, display name and aliases in language, so you can say what exists. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "description": "Language of the names, such as de or en. Empty: the service default.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_categories",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "aliases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "id": {
+                "type": "integer"
+              },
+              "language": {
+                "description": "The language name and aliases are in.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name in the language.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "language"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "categories"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the shopping list: the open items grouped by category (name in language, plus the ID), then by buy-on date with the undated last; items without a category come last; overdue dates are marked. on_or_before limits it to items due up to that day plus the undated ones; category limits it to one category. include_bought adds the bought items. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "Only this category (name, alias or ID). Empty: all.",
+          "type": "string"
+        },
+        "include_bought": {
+          "description": "Also list the bought items. Default false.",
+          "type": "boolean"
+        },
+        "language": {
+          "description": "Language of the category names, such as de or en: the language of the conversation. Empty: the service default.",
+          "type": "string"
+        },
+        "on_or_before": {
+          "description": "YYYY-MM-DD: only items due up to this day, plus the undated ones.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bought": {
+          "description": "Only with include_bought.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "buy_on": {
+                "type": "string"
+              },
+              "category": {
+                "description": "Display name of the category, absent if it has none.",
+                "type": "string"
+              },
+              "category_id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "overdue": {
+                "description": "An open item whose buy_on date is before today.",
+                "type": "boolean"
+              },
+              "quantity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "language": {
+          "description": "The language of the category names.",
+          "type": "string"
+        },
+        "open": {
+          "description": "The items still to buy, by category.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "description": "Display name, or no category yet.",
+                "type": "string"
+              },
+              "category_id": {
+                "description": "Absent for the items without a category.",
+                "type": "integer"
+              },
+              "items": {
+                "description": "By buy-on date, the undated last.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "buy_on": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "description": "Display name of the category, absent if it has none.",
+                      "type": "string"
+                    },
+                    "category_id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "overdue": {
+                      "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              }
+            },
+            "required": [
+              "category",
+              "items"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "today": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "today",
+        "open"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Delete items from the shopping list, open or bought, several names in one call; the names match as in check_items. Ambiguous or unknown names are reported and change nothing; the others still apply.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "names": {
+          "description": "Item names as the user says them, ignoring case. An exact name wins, otherwise the text must be part of exactly one item name.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "name": "remove_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "known_categories": {
+          "description": "Only if a category was unknown.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "aliases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "id": {
+                "type": "integer"
+              },
+              "language": {
+                "description": "The language name and aliases are in.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name in the language.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "language"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "results": {
+          "description": "One entry per name, in the order given. The names that matched are applied even if others did not.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "description": "The items changed; for ambiguous the candidates, for already_bought the bought items.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "buy_on": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "description": "Display name of the category, absent if it has none.",
+                      "type": "string"
+                    },
+                    "category_id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "overdue": {
+                      "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "name": {
+                "description": "The name as passed.",
+                "type": "string"
+              },
+              "outcome": {
+                "description": "checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a shop category, or add names to one. names maps a language tag (de, en …) to names; the first name of a language is its display name, the others are aliases (a shop brand is an alias). Without category a new category is created; with category (a name, alias or ID) the names, aliases or a language are added to that one. A name that already belongs to another category is refused. This is the only way a category comes into being.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "An existing category (name, alias or ID) to add the names to. Empty: create a new category.",
+          "type": "string"
+        },
+        "names": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "description": "Language tag to names, e.g. {\"de\": [\"Tierbedarf\", \"Fressnapf\"], \"en\": [\"pet shop\"]}. The first name of a language is its display name, the others are aliases.",
+          "minProperties": 1,
+          "type": "object"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "name": "save_category",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "description": "The names that were added.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "category": {
+          "additionalProperties": false,
+          "description": "The category in the default language.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": "object"
+        },
+        "outcome": {
+          "description": "created, extended or unchanged (all names were there already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "outcome"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Change the category, buy_on date or quantity of open items, several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. Leave a field out to keep it; an empty string clears category or buy_on. An unknown category changes nothing for that item and is reported.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "buy_on": {
+          "description": "New date YYYY-MM-DD; \"\" clears it. Leave out to keep it.",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "category": {
+          "description": "New category (name, alias or ID); \"\" clears it. Leave out to keep it.",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "names": {
+          "description": "Open item names as the user says them; matched as in check_items.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "quantity": {
+          "description": "New quantity; \"\" clears it. Leave out to keep it.",
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "name": "update_items",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "False if nothing changed.",
+          "type": "boolean"
+        },
+        "known_categories": {
+          "description": "Only if a category was unknown.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "aliases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "id": {
+                "type": "integer"
+              },
+              "language": {
+                "description": "The language name and aliases are in.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name in the language.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "language"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "results": {
+          "description": "One entry per name, in the order given. The names that matched are applied even if others did not.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "description": "The items changed; for ambiguous the candidates, for already_bought the bought items.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "buy_on": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "description": "Display name of the category, absent if it has none.",
+                      "type": "string"
+                    },
+                    "category_id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "overdue": {
+                      "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "quantity": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "name": {
+                "description": "The name as passed.",
+                "type": "string"
+              },
+              "outcome": {
+                "description": "checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "changed"
+      ],
+      "type": "object"
+    }
+  }
+]
