@@ -22,8 +22,8 @@ names per language) and ADR-0028 (HTTP API and offline-first PWA).
    `internal/mcpserver` with the eight tools.
 4. The PWA in `internal/webapp` (done): installable, keeps a local copy and a
    queue of changes, and syncs when there is signal again.
-5. Dockerfile, image and release jobs in CI, Pocket ID API and gateway routes
-   in the lab repos.
+5. Dockerfile, image and release jobs in CI (done); Pocket ID API and gateway
+   routes in the lab repos.
 
 ## Domain rules (ADR-0027)
 
@@ -196,3 +196,22 @@ The web app's logic has tests for Node 22 or later (no packages needed):
 ```bash
 node --test internal/webapp/state.test.js
 ```
+
+## Image and release
+
+`Dockerfile`: a static binary (no cgo; SQLite and time zone data are compiled
+in) on alpine, running as user 65532, database in the volume `/data`, ports
+8080 (API and web app) and 8081 (MCP), healthcheck on `/healthz`.
+
+```bash
+podman build -t shopping .
+podman run --rm -p 8080:8080 -p 8081:8081 -v shopping-data:/data:U shopping
+```
+
+CI (`.github/workflows/ci.yaml`) tests, lints and scans every PR, and builds
+the image without pushing. A push to `main` also releases: `svu` works out the
+next version from the conventional commits (`feat:` minor, `fix:` patch,
+`docs:`, `ci:`, `chore:` none; breaking changes are minor while 0.x), the
+image `ghcr.io/subpathdev/shopping:<version>` is pushed, then the tag and the
+GitHub release are created. The image goes first, so a failed push leaves no
+tag and the next push retries.

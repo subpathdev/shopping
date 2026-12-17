@@ -1,5 +1,9 @@
-# Tests and lints every PR and push to main. The image and release jobs follow
-# with the Dockerfile (see README).
+# Tests and lints every PR and push to main. A push to main also releases: svu
+# works out the next version from the conventional commits since the last tag,
+# and if there is one, the image is published and the tag and
+# release created.
+# feat: is a minor bump, fix: a patch, and docs:, ci:, chore: and the like don't
+# release. While the version is 0.x, a breaking change is a minor bump too.
 name: ci
 
 on:
@@ -52,3 +56,65 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
+
+  # Builds without pushing, so a broken Dockerfile shows up in the PR.
+  image:
+    if: github.event_name == 'pull_request'
+    needs: [test, lint, secrets]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+
+  release:
+    if: github.event_name == 'push'
+    needs: [test, lint, secrets]
+    runs-on: ubuntu-latest
+    # Two quick merges must not work out the same version.
+    concurrency: release
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # svu needs the commits and tags since the last release.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Work out the next version
+        id: next
+        run: |
+          go install github.com/caarlos0/svu/v3@v3.4.1
+          tag="$("$(go env GOPATH)/bin/svu" next)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "Nothing to release, still at $tag."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v4
+        if: steps.next.outputs.tag != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The image goes first: if it fails there's no tag, and the next push retries.
+      - uses: docker/build-push-action@v7
+        if: steps.next.outputs.tag != ''
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/subpathdev/shopping:${{ steps.next.outputs.version }}
+          build-args: VERSION=${{ steps.next.outputs.version }}
+          labels: org.opencontainers.image.source=https://github.com/subpathdev/shopping
+      - name: Create the release
+        if: steps.next.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --generate-notes
