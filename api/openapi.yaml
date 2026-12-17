@@ -157,7 +157,7 @@ components:
           items: { $ref: "#/components/schemas/Category" }
     OperationType:
       type: string
-      enum: [add, check, remove, clear]
+      enum: [add, check, uncheck, remove, clear]
     Operation:
       type: object
       required: [id, type]
@@ -172,7 +172,9 @@ components:
           items: { $ref: "#/components/schemas/Item" }
         names:
           type: array
-          description: For check and remove, 1 to 50, as a person says them.
+          description: >-
+            For check, uncheck (a bought item goes back on the list) and
+            remove, 1 to 50, as a person says them.
           items: { type: string }
         category:
           type: string

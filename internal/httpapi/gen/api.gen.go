@@ -87,10 +87,11 @@ func (e OperationResultStatus) Valid() bool {
 
 // Defines values for OperationType.
 const (
-	Add    OperationType = "add"
-	Check  OperationType = "check"
-	Clear  OperationType = "clear"
-	Remove OperationType = "remove"
+	Add     OperationType = "add"
+	Check   OperationType = "check"
+	Clear   OperationType = "clear"
+	Remove  OperationType = "remove"
+	Uncheck OperationType = "uncheck"
 )
 
 // Valid indicates whether the value is a known member of the OperationType enum.
@@ -103,6 +104,8 @@ func (e OperationType) Valid() bool {
 	case Clear:
 		return true
 	case Remove:
+		return true
+	case Uncheck:
 		return true
 	default:
 		return false
@@ -220,7 +223,7 @@ type Operation struct {
 	// Items For add, 1 to 50.
 	Items *[]Item `json:"items,omitempty"`
 
-	// Names For check and remove, 1 to 50, as a person says them.
+	// Names For check, uncheck (a bought item goes back on the list) and remove, 1 to 50, as a person says them.
 	Names *[]string     `json:"names,omitempty"`
 	Type  OperationType `json:"type"`
 }

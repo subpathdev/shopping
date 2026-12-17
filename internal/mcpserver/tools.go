@@ -96,15 +96,16 @@ type namesArgs struct {
 // Category, BuyOn and Quantity are pointers: left out keeps the old value,
 // while "" clears it.
 type updateItemsArgs struct {
-	Names    []string `json:"names" jsonschema:"Open item names as the user says them; matched as in check_items."`
+	Names    []string `json:"names" jsonschema:"Item names as the user says them (open items, or bought ones with bought=false); matched as in check_items."`
 	Category *string  `json:"category,omitempty" jsonschema:"New category (name, alias or ID); \"\" clears it. Leave out to keep it."`
 	BuyOn    *string  `json:"buy_on,omitempty" jsonschema:"New date YYYY-MM-DD; \"\" clears it. Leave out to keep it."`
 	Quantity *string  `json:"quantity,omitempty" jsonschema:"New quantity; \"\" clears it. Leave out to keep it."`
+	Bought   *bool    `json:"bought,omitempty" jsonschema:"false puts bought items back on the list (undo a tick; names then match the bought items); true marks open items as bought. Leave out to keep the status."`
 }
 
 type matchedName struct {
 	Name    string    `json:"name" jsonschema:"The name as passed."`
-	Outcome string    `json:"outcome" jsonschema:"checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it)."`
+	Outcome string    `json:"outcome" jsonschema:"checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it)."`
 	Items   []itemOut `json:"items,omitempty" jsonschema:"The items changed; for ambiguous the candidates, for already_bought the bought items."`
 }
 
@@ -368,6 +369,7 @@ func (s *Server) updateItems(ctx context.Context, _ *mcp.CallToolRequest, in upd
 		}
 		u.Quantity = &q
 	}
+	u.Bought = in.Bought
 	res, err := s.shopping.Update(ctx, u)
 	return s.matched("update_items", res, err)
 }

@@ -138,3 +138,40 @@ func TestSyncChecksItsInput(t *testing.T) {
 		t.Errorf("many: %v", err)
 	}
 }
+
+func TestSyncUncheckIsIdempotent(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	apply := func(ops ...shopping.Operation) []shopping.OperationResult {
+		t.Helper()
+		res, err := s.Apply(ctx, ops)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	apply(
+		shopping.AddOperation(opID(t, "op-00000001"), []shopping.NewItem{newItem(t, "milk", "2", "Aldi", "")}),
+		shopping.CheckOperation(opID(t, "op-00000002"), names(t, "milk")),
+	)
+	res := apply(shopping.UncheckOperation(opID(t, "op-00000003"), names(t, "milk")))
+	if !res[0].Changed || res[0].Matched[0].Outcome.String() != "reopened" {
+		t.Errorf("uncheck: %+v", res[0])
+	}
+	// The same ID again is a duplicate; a new ID with the same names finds the name open.
+	if res := apply(shopping.UncheckOperation(opID(t, "op-00000003"), names(t, "milk"))); !res[0].Duplicate {
+		t.Errorf("resent: %+v", res[0])
+	}
+	if res := apply(shopping.UncheckOperation(opID(t, "op-00000004"), names(t, "milk"))); res[0].Changed || res[0].Matched[0].Outcome.String() != "already_open" {
+		t.Errorf("again: %+v", res[0])
+	}
+	// Check, uncheck, check in one queue ends bought.
+	apply(
+		shopping.CheckOperation(opID(t, "op-00000005"), names(t, "milk")),
+		shopping.UncheckOperation(opID(t, "op-00000006"), names(t, "milk")),
+		shopping.CheckOperation(opID(t, "op-00000007"), names(t, "milk")),
+	)
+	if got := listText(t, e); !strings.HasSuffix(got, "|| milk x2 @Supermarkt") {
+		t.Errorf("end state: %s", got)
+	}
+}

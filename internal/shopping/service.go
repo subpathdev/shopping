@@ -77,6 +77,10 @@ type ItemChanges struct {
 	Category *CategoryRef
 	BuyOn    *Date
 	Quantity *Quantity
+	// Bought false puts bought items back on the list ("reopens" them, the
+	// last one bought of a name); true marks open items as bought. Nil leaves
+	// the status alone and works on the open items.
+	Bought *bool
 }
 
 // ListQuery is the input of List.
@@ -108,6 +112,8 @@ var (
 	outcomeUpdated         = Outcome{"updated"}
 	outcomeUnchanged       = Outcome{"unchanged"}
 	outcomeChecked         = Outcome{"checked"}
+	outcomeReopened        = Outcome{"reopened"}
+	outcomeAlreadyOpen     = Outcome{"already_open"}
 	outcomeAlreadyBought   = Outcome{"already_bought"}
 	outcomeRemoved         = Outcome{"removed"}
 	outcomeNotFound        = Outcome{"not_found"}
@@ -689,9 +695,10 @@ func (s *service) Remove(ctx context.Context, m ByName) (MatchResult, error) {
 }
 
 func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error) {
-	if u.Category == nil && u.BuyOn == nil && u.Quantity == nil {
-		return MatchResult{}, fmt.Errorf("%w: pass at least one of category, buy_on, quantity", ErrInvalid)
+	if u.Category == nil && u.BuyOn == nil && u.Quantity == nil && u.Bought == nil {
+		return MatchResult{}, fmt.Errorf("%w: pass at least one of category, buy_on, quantity, bought", ErrInvalid)
 	}
+	reopen := u.Bought != nil && !*u.Bought
 	return s.byName(ctx, u.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
 		var cat CategoryID
 		unknown := false
@@ -699,30 +706,47 @@ func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error
 			id, ok := sh.resolve(*u.Category)
 			cat, unknown = id, !ok
 		}
-		open := sh.pool(item.IsOpen)
+		from := item.IsOpen
+		if reopen {
+			from = item.IsBought
+		}
+		pool := sh.pool(from)
+		now := stamp(s.clock.Now())
 		var raws []matchRaw
 		did := false
 		for _, n := range u.Names {
-			hits, cands := sh.match(open, n)
+			hits, cands := sh.match(pool, n)
 			switch {
 			case len(cands) > 0:
 				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
 			case len(hits) == 0:
+				if reopen && sh.indexOpen(n) >= 0 {
+					raws = append(raws, matchRaw{n, outcomeAlreadyOpen, []int{sh.indexOpen(n)}})
+					continue
+				}
 				raws = append(raws, matchRaw{n, outcomeNotFound, nil})
 			case unknown:
 				raws = append(raws, matchRaw{n, outcomeUnknownCategory, hits})
+			case reopen:
+				// A name can be bought more than once; the last one comes back.
+				last := slices.MaxFunc(hits, func(a, b int) int { return sh.items[a].rec.BoughtAt.Compare(sh.items[b].rec.BoughtAt) })
+				if o := sh.indexOpen(sh.items[last].rec.Name); o >= 0 {
+					raws = append(raws, matchRaw{n, outcomeAlreadyOpen, []int{o}})
+					continue
+				}
+				sh.items[last].rec.Status = statusOpen
+				sh.items[last].rec.BoughtAt = time.Time{}
+				s.apply(&sh.items[last].rec, u, cat)
+				raws = append(raws, matchRaw{n, outcomeReopened, []int{last}})
+				did = true
 			default:
 				outcome := outcomeUnchanged
 				for _, i := range hits {
 					old := sh.items[i].rec
-					if u.Category != nil {
-						sh.items[i].rec.Category = cat
-					}
-					if u.BuyOn != nil {
-						sh.items[i].rec.BuyOn = *u.BuyOn
-					}
-					if u.Quantity != nil {
-						sh.items[i].rec.Quantity = *u.Quantity
+					s.apply(&sh.items[i].rec, u, cat)
+					if u.Bought != nil && *u.Bought {
+						sh.items[i].rec.Status = statusBought
+						sh.items[i].rec.BoughtAt = now
 					}
 					if sh.items[i].rec != old {
 						outcome, did = outcomeUpdated, true
@@ -733,6 +757,19 @@ func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error
 		}
 		return sh, sh.items, raws, did
 	})
+}
+
+// apply sets the fields u asks to change on r.
+func (s *service) apply(r *ItemRecord, u ItemChanges, cat CategoryID) {
+	if u.Category != nil {
+		r.Category = cat
+	}
+	if u.BuyOn != nil {
+		r.BuyOn = *u.BuyOn
+	}
+	if u.Quantity != nil {
+		r.Quantity = *u.Quantity
+	}
 }
 
 func (s *service) ClearBought(ctx context.Context, q ClearQuery) (Cleared, error) {

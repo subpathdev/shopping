@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyOp, badOperation, categoriesFromWire, choices, emptyList, fromWire, groups, newId, newOp, resolve, settle, today,
+  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY,
   unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './static/state.js';
 
@@ -37,7 +37,6 @@ test('resolve finds a category by ID, name or alias, ignoring case', () => {
   assert.equal(resolve(cats, 'ikea').name, 'Möbelhaus');
   assert.equal(resolve(cats, 'Tankstelle'), null);
   assert.equal(resolve(cats, ''), null);
-  assert.deepEqual(choices(cats), ['Supermarkt', 'Aldi', 'Rewe', 'Möbelhaus', 'Ikea']);
 });
 
 test('add: new, duplicate, quantity, category and date replaced, unknown category', () => {
@@ -78,18 +77,6 @@ test('view lays the queue over the server list, in order', () => {
   assert.equal(v.open[1].categoryId, 1);
 });
 
-test('groups: by category ID with none last, by date with the undated last, overdue marked', () => {
-  const l = list([
-    item('lamp', '', 'Möbelhaus', 3), item('milk', '', 'Supermarkt', 1), item('nutmeg'),
-    item('juice', '', 'Supermarkt', 1, '2026-12-22'), item('soap', '', 'Supermarkt', 1, '2026-12-16'), item('tea', '', 'Supermarkt', 1, '2026-12-19'),
-  ]);
-  const g = groups(l, '2026-12-17');
-  assert.deepEqual(g.map((x) => [x.category, names(x.items)]), [
-    ['Supermarkt', ['soap', 'tea', 'juice', 'milk']], ['Möbelhaus', ['lamp']], ['ohne Kategorie', ['nutmeg']],
-  ]);
-  assert.deepEqual(g[0].items.map((i) => i.overdue), [true, false, false, false]);
-});
-
 test('today is the device date', () => {
   assert.equal(today(new Date(2026, 11, 7, 23, 59)), '2026-12-07');
 });
@@ -107,6 +94,7 @@ test('settle drops only the sent operations', () => {
 
 test('names, quantities and dates are checked like the server does', () => {
   assert.equal(validateName('milk (1 l)'), '', 'brackets are fine now');
+  assert.equal(validateName(''), 'name_empty');
   for (const bad of ['', '  ', 'x'.repeat(101)]) assert.notEqual(validateName(bad), '', bad);
   assert.equal(validateQuantity('1 kg'), '');
   assert.notEqual(validateQuantity('1'.repeat(41)), '');
@@ -120,4 +108,69 @@ test('badOperation reads the index out of a 400 answer; unknownCategories out of
   assert.equal(badOperation('bad request: x'), -1);
   assert.equal(badOperation(undefined), -1);
   assert.deepEqual(unknownCategories([{ added: [{ unknown_category: 'Tankstelle' }, {}] }, { matched: [] }]), ['Tankstelle']);
+});
+
+test('uncheck puts the last bought of a name back, keeps its fields, and does nothing for an open name', () => {
+  const l0 = list([item('salt')], [item('milk', '1 l', 'Supermarkt', 1, '2026-12-19'), item('lamp', '', 'Möbelhaus', 3), item('milk', '2')]);
+  const l1 = applyOp(l0, { type: 'uncheck', names: ['MILK', 'bread', 'salt'] }, cats);
+  assert.deepEqual(names(l1.open), ['salt', 'milk']);
+  assert.equal(l1.open[1].quantity, '2', 'the last one bought comes back');
+  assert.deepEqual(names(l1.bought), ['milk', 'lamp']);
+  assert.deepEqual(applyOp(l1, { type: 'uncheck', names: ['milk'] }, cats).open, l1.open, 'repeating changes nothing');
+  assert.deepEqual(view(list([item('a')]), [newOp('check', { names: ['a'] }), newOp('uncheck', { names: ['a'] }), newOp('check', { names: ['a'] })]).bought.map((i) => i.name), ['a']);
+});
+
+test('addDays and the day filter', () => {
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDays('2026-03-01', -1), '2026-02-28');
+  assert.equal(limit(TODAY, '2026-12-17'), '2026-12-17');
+  assert.equal(limit({ mode: 'tomorrow', date: '' }, '2026-12-17'), '2026-12-18');
+  assert.equal(limit({ mode: 'date', date: '2026-12-24' }, '2026-12-17'), '2026-12-24');
+  assert.equal(limit({ mode: 'all', date: '' }, '2026-12-17'), '');
+  assert.ok(dayFilter(item('a'), '2026-12-17'), 'undated always counts');
+  assert.ok(dayFilter(item('a', '', '', null, '2026-12-01'), '2026-12-17'), 'overdue counts');
+  assert.ok(dayFilter(item('a', '', '', null, '2026-12-17'), '2026-12-17'));
+  assert.ok(!dayFilter(item('a', '', '', null, '2026-12-22'), '2026-12-17'), 'a date in 5 days is out');
+  assert.ok(dayFilter(item('a', '', '', null, '2026-12-22'), ''), 'all');
+});
+
+const shop = () => list([
+  item('lamp', '', 'Möbelhaus', 3), item('milk', '', 'Supermarkt', 1), item('nutmeg'),
+  item('juice', '', 'Supermarkt', 1, '2026-12-22'), item('soap', '', 'Supermarkt', 1, '2026-12-16'), item('tea', '', 'Supermarkt', 1, '2026-12-19'),
+]);
+
+test('shown: grouped by category with none last, by date with the undated last, overdue marked, later ones counted', () => {
+  const day = '2026-12-17';
+  const all = shown(shop(), { mode: 'all', date: '' }, 'all', day);
+  assert.deepEqual(all.groups.map((x) => [x.category, names(x.items)]), [
+    ['Supermarkt', ['soap', 'tea', 'juice', 'milk']], ['Möbelhaus', ['lamp']], ['ohne Kategorie', ['nutmeg']],
+  ]);
+  assert.deepEqual(all.groups[0].items.map((i) => i.overdue), [true, false, false, false]);
+  const today1 = shown(shop(), TODAY, 'all', day);
+  assert.deepEqual(today1.groups.map((x) => names(x.items)), [['soap', 'milk'], ['lamp'], ['nutmeg']]);
+  assert.equal(today1.hidden, 2);
+  const week = shown(shop(), { mode: 'date', date: '2026-12-20' }, '1', day);
+  assert.deepEqual(week.groups.map((x) => names(x.items)), [['soap', 'tea', 'milk']]);
+  assert.equal(week.hidden, 1, 'the day filter hides juice; other tabs do not count');
+  assert.deepEqual(shown(shop(), TODAY, 'none', day).groups.map((x) => names(x.items)), [['nutmeg']]);
+});
+
+test('tabs: all first, a tab per category by ID, none last, with counts of what the day shows', () => {
+  const visible = shop().open.filter((i) => dayFilter(i, '2026-12-17'));
+  const t = tabs(cats, visible);
+  assert.deepEqual(t.map((x) => [x.key, x.name, x.count]), [
+    ['all', undefined, 4], ['1', 'Supermarkt', 2], ['3', 'Möbelhaus', 1], ['none', undefined, 1],
+  ]);
+  const odd = tabs(cats, [item('x', '', 'Neu', 9)]);
+  assert.deepEqual(odd.map((x) => x.key), ['all', '1', '3', '9', 'none'], 'a category only items know still gets a tab');
+  assert.ok(inTab(item('x', '', '', null), 'none') && inTab(item('x', '', 'A', 1), '1') && !inTab(item('x', '', 'A', 1), '3') && inTab(item('x'), 'all'));
+});
+
+test('neighbour moves one tab and stops at the ends', () => {
+  const t = [{ key: 'all' }, { key: '1' }, { key: 'none' }];
+  assert.equal(neighbour(t, 'all', 1), '1');
+  assert.equal(neighbour(t, '1', 1), 'none');
+  assert.equal(neighbour(t, 'none', 1), 'none');
+  assert.equal(neighbour(t, 'all', -1), 'all');
+  assert.equal(neighbour(t, 'gone', 1), 'all');
 });

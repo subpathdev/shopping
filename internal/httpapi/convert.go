@@ -74,7 +74,7 @@ func operation(w gen.Operation) (shopping.Operation, error) {
 			items = append(items, item)
 		}
 		return shopping.AddOperation(id, items), nil
-	case gen.Check, gen.Remove:
+	case gen.Check, gen.Uncheck, gen.Remove:
 		var names []shopping.Name
 		for _, n := range deref(w.Names) {
 			name, err := shopping.ParseName(n)
@@ -83,8 +83,11 @@ func operation(w gen.Operation) (shopping.Operation, error) {
 			}
 			names = append(names, name)
 		}
-		if w.Type == gen.Check {
+		switch w.Type {
+		case gen.Check:
 			return shopping.CheckOperation(id, names), nil
+		case gen.Uncheck:
+			return shopping.UncheckOperation(id, names), nil
 		}
 		return shopping.RemoveOperation(id, names), nil
 	case gen.Clear:
@@ -94,7 +97,7 @@ func operation(w gen.Operation) (shopping.Operation, error) {
 		}
 		return shopping.ClearOperation(id, c), nil
 	}
-	return shopping.Operation{}, fmt.Errorf("%w: type %q is not one of add, check, remove, clear", shopping.ErrInvalid, w.Type)
+	return shopping.Operation{}, fmt.Errorf("%w: type %q is not one of add, check, uncheck, remove, clear", shopping.ErrInvalid, w.Type)
 }
 
 func newItem(w gen.Item) (shopping.NewItem, error) {

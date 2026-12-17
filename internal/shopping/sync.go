@@ -59,9 +59,10 @@ const (
 	opCheck
 	opRemove
 	opClear
+	opUncheck
 )
 
-// Operation is one queued change: add, check, remove or clear bought.
+// Operation is one queued change: add, check, uncheck, remove or clear bought.
 type Operation struct {
 	id       OpID
 	kind     opKind
@@ -78,6 +79,12 @@ func AddOperation(id OpID, items []NewItem) Operation {
 // CheckOperation queues Check.
 func CheckOperation(id OpID, names []Name) Operation {
 	return Operation{id: id, kind: opCheck, names: names}
+}
+
+// UncheckOperation queues Update with Bought false: bought items go back on
+// the list. Repeating it is harmless: the name is open then.
+func UncheckOperation(id OpID, names []Name) Operation {
+	return Operation{id: id, kind: opUncheck, names: names}
 }
 
 // RemoveOperation queues Remove.
@@ -162,6 +169,11 @@ func (s *syncer) apply(ctx context.Context, op Operation) (OperationResult, erro
 	case opRemove:
 		var m MatchResult
 		m, err = svc.Remove(ctx, ByName{Names: op.names})
+		r.Matched, r.Changed = m.Entries, m.Changed
+	case opUncheck:
+		var m MatchResult
+		reopen := false
+		m, err = svc.Update(ctx, ItemChanges{Names: op.names, Bought: &reopen})
 		r.Matched, r.Changed = m.Entries, m.Changed
 	case opClear:
 		var c Cleared

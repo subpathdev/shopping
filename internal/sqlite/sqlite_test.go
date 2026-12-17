@@ -442,3 +442,28 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Errorf("restored %q", got)
 	}
 }
+
+func TestReopenIsStored(t *testing.T) {
+	path := newPath(t)
+	s := open(t, path)
+	svc, _ := service(s)
+	add(t, svc, newItem(t, "milk", "1 l", "Aldi", "2026-12-19"))
+	names := []shopping.Name{name(t, "milk")}
+	if _, err := svc.Check(ctx, shopping.ByName{Names: names}); err != nil {
+		t.Fatal(err)
+	}
+	no := false
+	if res, err := svc.Update(ctx, shopping.ItemChanges{Names: names, Bought: &no}); err != nil || !res.Changed {
+		t.Fatalf("reopen: %+v %v", res, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sh, err := open(t, path).Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := sh.Items()[0]; !it.IsOpen() || !it.BoughtAt().IsZero() || it.Quantity().String() != "1 l" {
+		t.Errorf("after reopen and restart: %+v", it)
+	}
+}
