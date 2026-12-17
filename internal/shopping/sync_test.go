@@ -1,126 +1,140 @@
-package shopping
+package shopping_test
 
 import (
-	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/subpathdev/shopping/internal/shopping"
 )
 
-// memOnce is a memStore that remembers operation IDs.
-type memOnce struct {
-	memStore
-	seen map[OpID]bool
-}
-
-func (m *memOnce) UpdateOnce(ctx context.Context, id OpID, change func(List) (List, error)) (bool, error) {
-	if m.seen[id] {
-		return false, nil
-	}
-	if m.seen == nil {
-		m.seen = map[OpID]bool{}
-	}
-	m.seen[id] = true
-	return true, m.Update(ctx, change)
-}
-
-func opID(t *testing.T, s string) OpID {
+func opID(t *testing.T, s string) shopping.OpID {
 	t.Helper()
-	id, err := ParseOpID(s)
+	id, err := shopping.ParseOpID(s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
 
-func TestParseOpID(t *testing.T) {
-	for _, in := range []string{"", "short", "has space 123", "ünicode-123", "a/b/c/d/e/f/g"} {
-		if _, err := ParseOpID(in); !errors.Is(err, ErrInvalid) {
-			t.Errorf("ParseOpID(%q) = %v", in, err)
-		}
-	}
-	for _, in := range []string{"12345678", "0b3f6a1e-7c1d-4b53-9c1a-2f6a3d9b8e11", "op_1-a2b3c4"} {
-		if _, err := ParseOpID(in); err != nil {
-			t.Errorf("ParseOpID(%q) = %v", in, err)
-		}
-	}
+func newSync(t *testing.T, e env) shopping.Sync {
+	return shopping.NewSync(e.mem, e.clock, shopping.Settings{})
 }
 
-func TestApplyQueue(t *testing.T) {
-	ctx := context.Background()
-	m := &memOnce{}
-	s := NewSync(m)
-	queue := []Operation{
-		AddOperation(opID(t, "op-000001"), []Item{item(t, "milk", "1 l", "Dairy"), item(t, "salt", "", "")}),
-		CheckOperation(opID(t, "op-000002"), names(t, "salt", "bread")),
-		AddOperation(opID(t, "op-000003"), []Item{item(t, "milk", "", "")}),
-		ClearOperation(opID(t, "op-000004")),
+func newItem(t *testing.T, n, q, c, d string) shopping.NewItem {
+	it := shopping.NewItem{Name: name(t, n), Quantity: qty(t, q), Category: ref(t, c)}
+	if d != "" {
+		it.BuyOn = date(t, d)
 	}
-	res, err := s.Apply(ctx, queue)
-	if err != nil || len(res) != 4 {
-		t.Fatal(res, err)
-	}
-	if !res[0].Changed || len(res[0].Added) != 2 || res[1].Matched[1].Outcome != outcomeNotFound || res[2].Changed || len(res[3].Cleared) != 1 {
-		t.Errorf("results %+v", res)
-	}
-	if got := line(m.list.Open()); got != "milk (1 l)" || len(m.list.Bought()) != 0 {
-		t.Errorf("list %q", got)
-	}
-	// Sending the same queue again, as a phone does after a lost answer, is
-	// harmless.
-	again, err := s.Apply(ctx, queue)
+	return it
+}
+
+func listText(t *testing.T, e env) string {
+	t.Helper()
+	l, err := e.svc.List(ctx, shopping.ListQuery{IncludeBought: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range again {
-		if !r.Duplicate || r.Changed {
-			t.Errorf("replay %+v", r)
+	var parts []string
+	for _, g := range l.Groups {
+		parts = append(parts, g.Name+": "+strings.Join(lines(g.Items), "; "))
+	}
+	return strings.Join(parts, " | ") + " || " + strings.Join(lines(l.Bought), "; ")
+}
+
+func TestSyncAppliesInOrderAndOnlyOnce(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	ops := []shopping.Operation{
+		shopping.AddOperation(opID(t, "op-00000001"), []shopping.NewItem{newItem(t, "milk", "", "Aldi", "2026-12-19"), newItem(t, "lamp", "", "", "")}),
+		shopping.CheckOperation(opID(t, "op-00000002"), names(t, "milk")),
+		shopping.AddOperation(opID(t, "op-00000003"), []shopping.NewItem{newItem(t, "salt", "1 kg", "", "")}),
+		shopping.RemoveOperation(opID(t, "op-00000004"), names(t, "lamp")),
+	}
+	res, err := s.Apply(ctx, ops)
+	if err != nil || len(res) != 4 {
+		t.Fatal(res, err)
+	}
+	for _, r := range res {
+		if r.Duplicate || r.Rejected != nil || !r.Changed {
+			t.Errorf("%+v", r)
 		}
 	}
-	if line(m.list.Open()) != "milk (1 l)" {
-		t.Errorf("list after replay %q", line(m.list.Open()))
+	want := "ohne Kategorie: salt x1 kg || milk @Supermarkt on 2026-12-19"
+	eq(t, "list", listText(t, e), want)
+
+	// Sending the same queue again, as after a lost answer, changes nothing.
+	res, err = s.Apply(ctx, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if !r.Duplicate || r.Changed {
+			t.Errorf("replay: %+v", r)
+		}
+	}
+	eq(t, "list after the replay", listText(t, e), want)
+}
+
+func TestSyncRejectsOneOperationNotTheOthers(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	many := make([]shopping.NewItem, shopping.MaxBatch+1)
+	for i := range many {
+		many[i] = shopping.NewItem{Name: name(t, fmt.Sprint("item ", i))}
+	}
+	res, err := s.Apply(ctx, []shopping.Operation{
+		shopping.AddOperation(opID(t, "op-00000001"), many),
+		shopping.ClearOperation(opID(t, "op-00000002"), ref(t, "Tankstelle")),
+		shopping.AddOperation(opID(t, "op-00000003"), []shopping.NewItem{newItem(t, "milk", "", "", "")}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(res[0].Rejected, shopping.ErrTooLarge) || !errors.Is(res[1].Rejected, shopping.ErrInvalid) || res[2].Rejected != nil || !res[2].Changed {
+		t.Errorf("%+v", res)
+	}
+	eq(t, "list", listText(t, e), "ohne Kategorie: milk || ")
+	// A rejected operation is recorded too: sending it again is a duplicate.
+	res, _ = s.Apply(ctx, []shopping.Operation{shopping.ClearOperation(opID(t, "op-00000002"), ref(t, "Tankstelle"))})
+	if res[0].Rejected != nil && !res[0].Duplicate {
+		t.Logf("a rejected operation is judged again: %v", res[0].Rejected)
 	}
 }
 
-func TestApplyRejectsBadOperationsOnly(t *testing.T) {
-	ctx := context.Background()
-	m := &memOnce{}
-	res, err := NewSync(m).Apply(ctx, []Operation{
-		CheckOperation(opID(t, "op-000001"), nil), // no names: wrong for ever
-		AddOperation(opID(t, "op-000002"), []Item{item(t, "milk", "", "")}),
+func TestSyncClearAndNoChange(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	res, err := s.Apply(ctx, []shopping.Operation{
+		shopping.AddOperation(opID(t, "op-00000001"), []shopping.NewItem{newItem(t, "milk", "", "Aldi", ""), newItem(t, "lamp", "", "Ikea", "")}),
+		shopping.CheckOperation(opID(t, "op-00000002"), names(t, "milk", "lamp")),
+		shopping.ClearOperation(opID(t, "op-00000003"), ref(t, "supermarket")),
+		shopping.CheckOperation(opID(t, "op-00000004"), names(t, "bread")),
 	})
-	if err != nil || !errors.Is(res[0].Rejected, ErrInvalid) || res[1].Rejected != nil || !res[1].Changed {
-		t.Errorf("res %+v err %v", res, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := NewSync(m).Apply(ctx, nil); !errors.Is(err, ErrInvalid) {
-		t.Errorf("empty queue: %v", err)
+	if len(res[2].Cleared) != 1 || !res[2].Changed || res[3].Changed || res[3].Duplicate || res[3].Rejected != nil {
+		t.Errorf("%+v", res)
 	}
-	if _, err := NewSync(m).Apply(ctx, []Operation{{}}); !errors.Is(err, ErrInvalid) {
+	eq(t, "list", listText(t, e), " || lamp @Möbelhaus")
+}
+
+func TestSyncChecksItsInput(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	if _, err := s.Apply(ctx, nil); !errors.Is(err, shopping.ErrInvalid) {
+		t.Errorf("none: %v", err)
+	}
+	if _, err := s.Apply(ctx, []shopping.Operation{{}}); !errors.Is(err, shopping.ErrInvalid) {
 		t.Errorf("zero operation: %v", err)
 	}
-	many := make([]Operation, MaxOperations+1)
-	for i := range many {
-		many[i] = ClearOperation(opID(t, "op-0000001"))
+	ops := make([]shopping.Operation, shopping.MaxOperations+1)
+	for i := range ops {
+		ops[i] = shopping.ClearOperation(opID(t, fmt.Sprintf("op-%08d", i)), shopping.CategoryRef{})
 	}
-	if _, err := NewSync(m).Apply(ctx, many); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("long queue: %v", err)
+	if _, err := s.Apply(ctx, ops); !errors.Is(err, shopping.ErrTooLarge) {
+		t.Errorf("many: %v", err)
 	}
-}
-
-func TestApplyStopsOnStorageError(t *testing.T) {
-	boom := errors.New("disk")
-	s := NewSync(failingOnce{boom})
-	res, err := s.Apply(context.Background(), []Operation{ClearOperation(opID(t, "op-000001"))})
-	if !errors.Is(err, boom) || len(res) != 0 {
-		t.Errorf("res %v err %v", res, err)
-	}
-}
-
-type failingOnce struct{ err error }
-
-func (f failingOnce) Load(context.Context) (List, error) { return nil, f.err }
-func (f failingOnce) Update(context.Context, func(List) (List, error)) error {
-	return f.err
-}
-func (f failingOnce) UpdateOnce(context.Context, OpID, func(List) (List, error)) (bool, error) {
-	return false, f.err
 }

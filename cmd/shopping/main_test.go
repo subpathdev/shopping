@@ -53,7 +53,7 @@ func post(t *testing.T, url, body string) string {
 func TestServiceEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	queue := `{"operations":[
-		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Dairy"},{"name":"nutmeg"}]},
+		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Supermarkt","buy_on":"2026-12-19"},{"name":"nutmeg"}]},
 		{"id":"op-000002","type":"check","names":["milk"]}]}`
 	a, srv := start(t, dir)
 	if got := post(t, srv.URL+"/api/v1/sync", queue); !strings.Contains(got, `"status":"applied"`) || !strings.Contains(got, `"nutmeg"`) {
@@ -77,8 +77,28 @@ func TestServiceEndToEnd(t *testing.T) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, _ := io.ReadAll(res.Body)
-	if want := `{"bought":[{"name":"milk","quantity":"1 l"}],"open":[{"category":"Other","items":[{"name":"nutmeg"}]}]}`; strings.TrimSpace(string(b)) != want {
-		t.Errorf("list %s\nwant %s", b, want)
+	var l struct {
+		Open   []struct{ Category string }
+		Bought []struct {
+			Name, Category, Buy_on string
+			Category_id            int
+		}
+	}
+	if err := json.Unmarshal(b, &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Open) != 1 || l.Open[0].Category != "ohne Kategorie" || len(l.Bought) != 1 || l.Bought[0].Name != "milk" ||
+		l.Bought[0].Category != "Supermarkt" || l.Bought[0].Category_id != 1 || l.Bought[0].Buy_on != "2026-12-19" {
+		t.Errorf("list %s", b)
+	}
+	// The categories of the first migration are there.
+	res, err = http.Get(srv.URL + "/api/v1/categories?language=en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if b, _ = io.ReadAll(res.Body); !strings.Contains(string(b), `"furniture store"`) {
+		t.Errorf("categories %s", b)
 	}
 }
 
@@ -131,10 +151,14 @@ func TestToolsMatchSnapshot(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Errorf("tools/list differs from %s. If the change is intended, run\n\tgo test ./cmd/shopping -update\nand review the diff.", path)
 	}
+	if len(res.Tools) != 8 {
+		t.Errorf("%d tools, ADR-0027 has eight", len(res.Tools))
+	}
 }
 
-// The tools and the HTTP API work on the same list: items added by voice
-// show in the API, and what the phone ticked off is bought for the tools.
+// The tools and the HTTP API work on the same data: items added by voice
+// show in the API, what the phone ticked off is bought for the tools, and a
+// category made by voice is known to both.
 func TestToolsAndAPIShareTheList(t *testing.T) {
 	a, srv := start(t, t.TempDir())
 	defer srv.Close()
@@ -148,22 +172,27 @@ func TestToolsAndAPIShareTheList(t *testing.T) {
 		}
 		return res.StructuredContent.(map[string]any)
 	}
-	out := call("add_items", map[string]any{"items": []map[string]any{{"name": "milk", "category": "Dairy"}, {"name": "butter", "category": "Dairy"}, {"name": "nutmeg"}}})
-	if out["changed"] != true || len(out["results"].([]any)) != 3 {
+	out := call("save_category", map[string]any{"names": map[string]any{"de": []string{"Tierbedarf"}, "en": []string{"pet shop"}}})
+	if out["outcome"] != "created" {
+		t.Fatalf("save_category: %v", out)
+	}
+	out = call("add_items", map[string]any{"items": []map[string]any{
+		{"name": "milk", "category": "Supermarkt", "buy_on": "2026-12-19"}, {"name": "butter", "category": "supermarket"}, {"name": "nutmeg"}, {"name": "leash", "category": "pet shop"}}})
+	if out["changed"] != true || len(out["results"].([]any)) != 4 {
 		t.Fatalf("add: %v", out)
 	}
 	got := post(t, srv.URL+"/api/v1/sync", `{"operations":[{"id":"op-000001","type":"check","names":["butter"]}]}`)
-	if !strings.Contains(got, `"outcome":"checked"`) {
+	if !strings.Contains(got, `"outcome":"checked"`) || !strings.Contains(got, `"Tierbedarf"`) {
 		t.Fatalf("sync: %s", got)
 	}
-	listed := call("list_items", map[string]any{"include_bought": true})
-	if len(listed["open"].([]any)) != 2 || len(listed["bought"].([]any)) != 1 {
+	listed := call("list_items", map[string]any{"include_bought": true, "language": "en"})
+	if len(listed["open"].([]any)) != 3 || len(listed["bought"].([]any)) != 1 {
 		t.Errorf("list: %v", listed)
 	}
 	if out := call("check_items", map[string]any{"names": []string{"mil", "bread"}}); out["changed"] != true {
 		t.Errorf("check: %v", out)
 	}
-	if out := call("clear_checked", map[string]any{}); len(out["cleared"].([]any)) != 2 {
+	if out := call("clear_bought", map[string]any{}); len(out["cleared"].([]any)) != 2 {
 		t.Errorf("clear: %v", out)
 	}
 }

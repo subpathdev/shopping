@@ -5,255 +5,267 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 )
 
-const (
-	// MaxBatch bounds the items or names of one call.
-	MaxBatch = 50
-	// maxTries is how often a change is made when the stored list changed
-	// while it was pushed; each try works on the newest list.
-	maxTries = 3
-)
+// MaxBatch bounds the items or names of one call.
+const MaxBatch = 50
 
-// ShoppingList is the storage of the list, defined by the use cases. An
-// adapter keeps one list; a change is one write and is made on the
-// list as it is at that moment.
+// ShoppingList is the storage, defined by the use cases. A change is one
+// write on the data as it is at that moment.
 type ShoppingList interface {
-	// Load returns the list, empty if nothing is stored yet.
-	Load(ctx context.Context) (List, error)
-	// Update applies change to the stored list and stores the result in one
-	// step, returning only once it is durable. A list that does not exist yet
-	// is passed as the empty list. If change returns ErrNoChange, nothing is
-	// stored and Update returns that error. If the stored list changed while
-	// the result was being stored, Update may call change again on the newer
-	// list, or it returns ErrChanged. change must not have effects besides
-	// its result.
-	Update(ctx context.Context, change func(List) (List, error)) error
+	// Load returns the shop, empty if nothing is stored yet.
+	Load(ctx context.Context) (Shop, error)
+	// Update applies change to the stored shop and stores the result in one
+	// step, returning the stored shop (with the IDs of what is new) once it
+	// is durable. Items and categories that have no ID yet are stored with
+	// one; items that are missing from the result are deleted, except
+	// archived ones, which are history. If change returns ErrNoChange,
+	// nothing is stored and Update returns the current shop with that error.
+	// change must not have effects besides its result.
+	Update(ctx context.Context, change func(Shop) (Shop, error)) (Shop, error)
+}
+
+// Settings are the service's defaults. The zero value is German and UTC.
+type Settings struct {
+	// DefaultLanguage is the language of names when a call passes none.
+	DefaultLanguage Language
+	// Location decides what "today" is, for overdue dates.
+	Location *time.Location
 }
 
 // Service is what the shopping tools can do.
 type Service interface {
 	// Add puts items on the list. An item that is already open is not added
-	// again; a quantity passed for it replaces the old one.
+	// again; a quantity, category or date passed for it replaces the old one.
 	Add(ctx context.Context, a NewItems) (AddResult, error)
-	// List returns the open items grouped by category, the bought ones on
-	// request. It changes nothing.
+	// List returns the open items grouped by category. It changes nothing.
 	List(ctx context.Context, q ListQuery) (Listing, error)
-	// Check moves the open items the names mean to the bought items.
+	// Categories returns the known categories. It changes nothing.
+	Categories(ctx context.Context, l Language) ([]CategoryView, error)
+	// SaveCategory creates a category or adds names to one.
+	SaveCategory(ctx context.Context, s SaveCategory) (SavedCategory, error)
+	// Check marks the open items the names mean as bought.
 	Check(ctx context.Context, m ByName) (MatchResult, error)
+	// Update changes fields of the open items the names mean.
+	Update(ctx context.Context, u ItemChanges) (MatchResult, error)
 	// Remove deletes the items the names mean, open or bought.
 	Remove(ctx context.Context, m ByName) (MatchResult, error)
-	// ClearChecked empties the bought items.
-	ClearChecked(ctx context.Context) (Cleared, error)
+	// ClearBought archives the bought items.
+	ClearBought(ctx context.Context, c ClearQuery) (Cleared, error)
+}
+
+// NewItem is one item to add. Category and BuyOn may be zero.
+type NewItem struct {
+	Name     Name
+	Quantity Quantity
+	Category CategoryRef
+	BuyOn    Date
 }
 
 // NewItems is the input of Add.
-type NewItems struct {
-	Items []Item
-}
+type NewItems struct{ Items []NewItem }
 
 // ByName is the input of Check and Remove: names as a person says them.
-type ByName struct {
-	Names []Name
+type ByName struct{ Names []Name }
+
+// ItemChanges is the input of Update. A nil field is left as it is; a pointer
+// to a zero value clears the field.
+type ItemChanges struct {
+	Names    []Name
+	Category *CategoryRef
+	BuyOn    *Date
+	Quantity *Quantity
 }
 
 // ListQuery is the input of List.
 type ListQuery struct {
-	// Category is only looked at if ByCategory is set: the zero Category is
-	// Other, not "all".
-	Category      Category
-	ByCategory    bool
+	Category      CategoryRef // zero: all
+	OnOrBefore    Date        // zero: no limit; undated items always count
+	Language      Language    // zero: the default
 	IncludeBought bool
+}
+
+// ClearQuery is the input of ClearBought.
+type ClearQuery struct {
+	Category CategoryRef // zero: all
+}
+
+// SaveCategory is the input of SaveCategory. Without Category a new one is
+// created; the first name of a language is its display name.
+type SaveCategory struct {
+	Names    map[Language][]Label
+	Category CategoryRef
 }
 
 // Outcome says what happened to one item or name of a call.
 type Outcome struct{ s string }
 
 var (
-	outcomeAdded         = Outcome{"added"}
-	outcomeAlreadyListed = Outcome{"already_listed"}
-	outcomeUpdated       = Outcome{"updated"}
-	outcomeChecked       = Outcome{"checked"}
-	outcomeAlreadyBought = Outcome{"already_bought"}
-	outcomeRemoved       = Outcome{"removed"}
-	outcomeNotFound      = Outcome{"not_found"}
-	outcomeAmbiguous     = Outcome{"ambiguous"}
+	outcomeAdded           = Outcome{"added"}
+	outcomeAlreadyListed   = Outcome{"already_listed"}
+	outcomeUpdated         = Outcome{"updated"}
+	outcomeUnchanged       = Outcome{"unchanged"}
+	outcomeChecked         = Outcome{"checked"}
+	outcomeAlreadyBought   = Outcome{"already_bought"}
+	outcomeRemoved         = Outcome{"removed"}
+	outcomeNotFound        = Outcome{"not_found"}
+	outcomeAmbiguous       = Outcome{"ambiguous"}
+	outcomeUnknownCategory = Outcome{"unknown_category"}
+	outcomeCreated         = Outcome{"created"}
+	outcomeExtended        = Outcome{"extended"}
 )
 
 func (o Outcome) String() string { return o.s }
 
+// ItemView is an item as a person sees it: with the name of its category.
+type ItemView struct {
+	Item Item
+	// Category is the display name of the item's category in the language of
+	// the call; empty if it has none.
+	Category string
+	// Overdue is set for an open item whose buy-on date is before today.
+	Overdue bool
+}
+
+// CategoryView is a category as a person sees it, in one language.
+type CategoryView struct {
+	ID       CategoryID
+	Language Language // the language Name and Aliases are in
+	Name     Label
+	Aliases  []Label
+}
+
 // AddEntry reports one item of Add.
 type AddEntry struct {
-	Item     Item // as it is on the list now
-	Outcome  Outcome
-	Previous Quantity // the replaced quantity, only for an update
+	Item    ItemView // as it is on the list now
+	Outcome Outcome
+	// Before is the item as it was, for an update; its Item is nil otherwise.
+	Before ItemView
+	// UnknownCategory is the category the caller named that does not exist;
+	// the item has no category (or keeps its old one).
+	UnknownCategory CategoryRef
 }
 
-// AddResult is the result of Add. Changed says whether the list was stored.
+// AddResult is the result of Add.
 type AddResult struct {
 	Entries []AddEntry
-	Changed bool // false if the call changed nothing
+	// Known lists the categories when one was unknown, so they can be
+	// corrected.
+	Known   []CategoryView
+	Changed bool
 }
 
-// MatchEntry reports one name of Check or Remove. Items are the items it
-// changed or, for an ambiguous or already bought one, the items it meant.
+// MatchEntry reports one name of Check, Update or Remove. Items are the items
+// it changed or, for an ambiguous or already bought one, the items it meant.
 type MatchEntry struct {
 	Name    Name // as it was passed
 	Outcome Outcome
-	Items   []Item
+	Items   []ItemView
 }
 
-// MatchResult is the result of Check and Remove. Commit is zero if nothing
-// changed.
+// MatchResult is the result of Check, Update and Remove.
 type MatchResult struct {
 	Entries []MatchEntry
-	Changed bool // false if the call changed nothing
+	// Known lists the categories when one was unknown (Update).
+	Known   []CategoryView
+	Changed bool
 }
 
-// Group is the open items of one category.
+// Group is the open items of one category, ordered by buy-on date with the
+// undated last.
 type Group struct {
-	Category Category
-	Items    []Item
+	// Category is zero for the items that have none.
+	Category CategoryID
+	// Name is the display name in the language of the call, or a text for
+	// "no category yet".
+	Name  string
+	Items []ItemView
 }
 
 // Listing is the result of List.
 type Listing struct {
-	Groups []Group
-	Bought []Item // only if asked for
+	Language Language // the language of the names
+	Today    Date
+	Groups   []Group
+	Bought   []ItemView // only if asked for
 }
 
-// Cleared is the result of ClearChecked. Changed is false if there was nothing
-// to clear.
+// Cleared is the result of ClearBought.
 type Cleared struct {
-	Items   []Item
-	Changed bool // false if the call changed nothing
+	Items   []ItemView
+	Changed bool
+}
+
+// SavedCategory is the result of SaveCategory.
+type SavedCategory struct {
+	Category CategoryView
+	Outcome  Outcome // created, extended or unchanged
+	Added    []Label
 }
 
 type service struct {
 	store ShoppingList
 	// once and id make the changes of this value apply only once; used by
 	// Sync, which makes a service per operation.
-	once OnceList
-	id   OpID
+	once  OnceList
+	id    OpID
+	clock Clock
+	lang  Language
+	loc   *time.Location
 }
 
 // NewService returns the shopping use cases on store.
-func NewService(store ShoppingList) Service { return &service{store: store} }
-
-func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
-	if err := checkBatch("items", len(a.Items)); err != nil {
-		return AddResult{}, err
-	}
-	for _, i := range a.Items {
-		if i.IsZero() {
-			return AddResult{}, fmt.Errorf("%w: an item without a name", ErrInvalid)
-		}
-	}
-	var res AddResult
-	changed, err := s.update(ctx, func(l List) (List, error) {
-		next, entries := asList(l).add(a.Items)
-		res.Entries = entries
-		if len(next.open) > maxItems {
-			return nil, fmt.Errorf("%w: the list would have more than %d open items, nothing was added", ErrTooLarge, maxItems)
-		}
-		return next, noChangeIf(sameList(asList(l), next))
-	})
-	res.Changed = changed
-	return res, err
+func NewService(store ShoppingList, clock Clock, set Settings) Service {
+	return newService(store, clock, set)
 }
 
-func (s *service) List(ctx context.Context, q ListQuery) (Listing, error) {
-	stored, err := s.store.Load(ctx)
-	if err != nil {
-		return Listing{}, err
+func newService(store ShoppingList, clock Clock, set Settings) *service {
+	s := &service{store: store, clock: clock, lang: set.DefaultLanguage, loc: set.Location}
+	if s.lang.IsZero() {
+		s.lang = Language{"de"}
 	}
-	l := asList(stored)
-	var out Listing
-	for _, it := range l.open {
-		if q.ByCategory && it.category.key() != q.Category.key() {
-			continue
-		}
-		g := -1
-		for i := range out.Groups {
-			if out.Groups[i].Category.key() == it.category.key() {
-				g = i
-			}
-		}
-		if g < 0 {
-			out.Groups = append(out.Groups, Group{Category: it.category})
-			g = len(out.Groups) - 1
-		}
-		out.Groups[g].Items = append(out.Groups[g].Items, it)
+	if s.loc == nil {
+		s.loc = time.UTC
 	}
-	if q.IncludeBought {
-		out.Bought = l.Bought()
-	}
-	return out, nil
+	return s
 }
 
-func (s *service) Check(ctx context.Context, m ByName) (MatchResult, error) {
-	return s.byName(ctx, m, list.check)
-}
+func (s *service) today() Date { return DateOf(s.clock.Now().In(s.loc)) }
 
-func (s *service) Remove(ctx context.Context, m ByName) (MatchResult, error) {
-	return s.byName(ctx, m, list.remove)
-}
-
-func (s *service) byName(ctx context.Context, m ByName, apply func(list, []Name) (list, []MatchEntry)) (MatchResult, error) {
-	if err := checkBatch("names", len(m.Names)); err != nil {
-		return MatchResult{}, err
+func (s *service) language(l Language) Language {
+	if l.IsZero() {
+		return s.lang
 	}
-	for _, n := range m.Names {
-		if n.IsZero() {
-			return MatchResult{}, fmt.Errorf("%w: an empty name", ErrInvalid)
+	return l
+}
+
+// update makes one change to the stored shop. ErrNoChange is not a failure:
+// the result the change worked out still counts, with changed false.
+func (s *service) update(ctx context.Context, change func(shop) (shop, error)) (sh Shop, changed bool, err error) {
+	wrapped := func(cur Shop) (Shop, error) {
+		next, err := change(asShop(cur))
+		if err != nil {
+			return nil, err
+		}
+		if err := next.check(); err != nil {
+			return nil, err
+		}
+		return next, nil
+	}
+	if s.id.IsZero() {
+		sh, err = s.store.Update(ctx, wrapped)
+	} else {
+		var applied bool
+		if sh, applied, err = s.once.UpdateOnce(ctx, s.id, wrapped); err == nil && !applied {
+			return nil, false, errDuplicate
 		}
 	}
-	var res MatchResult
-	changed, err := s.update(ctx, func(l List) (List, error) {
-		next, entries := apply(asList(l), m.Names)
-		res.Entries = entries
-		return next, noChangeIf(sameList(asList(l), next))
-	})
-	res.Changed = changed
-	return res, err
-}
-
-func (s *service) ClearChecked(ctx context.Context) (Cleared, error) {
-	var res Cleared
-	changed, err := s.update(ctx, func(l List) (List, error) {
-		cur := asList(l)
-		res.Items = cur.Bought()
-		return list{open: cur.open}, noChangeIf(len(cur.bought) == 0)
-	})
-	res.Changed = changed
-	return res, err
-}
-
-// update makes one change to the stored list, trying again on a newer list if
-// it changed meanwhile. ErrNoChange is not a failure: the result the change
-// worked out still counts, with changed false.
-func (s *service) update(ctx context.Context, change func(List) (List, error)) (changed bool, err error) {
-	for try := 1; ; try++ {
-		var err error
-		if s.id.IsZero() {
-			err = s.store.Update(ctx, change)
-		} else {
-			var applied bool
-			if applied, err = s.once.UpdateOnce(ctx, s.id, change); err == nil && !applied {
-				return false, errDuplicate
-			}
-		}
-		switch {
-		case errors.Is(err, ErrNoChange):
-			return false, nil
-		case err == nil:
-			return true, nil
-		case !errors.Is(err, ErrChanged):
-			return false, err
-		case try == maxTries:
-			return false, ErrBusy
-		}
+	if errors.Is(err, ErrNoChange) {
+		return sh, false, nil
 	}
+	return sh, err == nil, err
 }
 
 func checkBatch(what string, n int) error {
@@ -266,123 +278,504 @@ func checkBatch(what string, n int) error {
 	return nil
 }
 
-func noChangeIf(same bool) error {
-	if same {
-		return ErrNoChange
+func (s *service) view(sh shop, lang Language, today Date, it item) ItemView {
+	v := ItemView{Item: it, Overdue: it.IsOpen() && it.rec.BuyOn.Before(today)}
+	if c, ok := sh.category(it.rec.Category); ok {
+		name, _ := c.Display(lang, s.lang)
+		v.Category = name.String()
 	}
-	return nil
+	return v
 }
 
-func sameList(a, b list) bool {
-	eq := func(x, y []Item) bool {
-		if len(x) != len(y) {
-			return false
+func (s *service) views(sh shop, items []item) []ItemView {
+	today := s.today()
+	out := make([]ItemView, len(items))
+	for i, it := range items {
+		out[i] = s.view(sh, s.lang, today, it)
+	}
+	return out
+}
+
+func (s *service) categoryView(c category, lang Language) CategoryView {
+	name, actual := c.Display(lang, s.lang)
+	names := c.Names(actual)
+	return CategoryView{ID: c.id, Language: actual, Name: name, Aliases: slices.Clone(names[min(1, len(names)):])}
+}
+
+func (s *service) categoryViews(sh shop, lang Language) []CategoryView {
+	out := make([]CategoryView, len(sh.cats))
+	for i, c := range sh.cats {
+		out[i] = s.categoryView(c, lang)
+	}
+	return out
+}
+
+func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
+	if err := checkBatch("items", len(a.Items)); err != nil {
+		return AddResult{}, err
+	}
+	for _, in := range a.Items {
+		if in.Name.IsZero() {
+			return AddResult{}, fmt.Errorf("%w: an item without a name", ErrInvalid)
 		}
-		for i := range x {
-			if x[i] != y[i] {
-				return false
+	}
+	var res AddResult
+	_, changed, err := s.update(ctx, func(next shop) (shop, error) {
+		res = AddResult{}
+		type entry struct {
+			item    item
+			outcome Outcome
+			before  *item
+			unknown CategoryRef
+		}
+		var entries []entry
+		now := stamp(s.clock.Now())
+		anyChange := false
+		for _, in := range a.Items {
+			var cat CategoryID
+			var unknown CategoryRef
+			if !in.Category.IsZero() {
+				id, ok := next.resolve(in.Category)
+				if ok {
+					cat = id
+				} else {
+					unknown = in.Category
+				}
 			}
-		}
-		return true
-	}
-	return eq(a.open, b.open) && eq(a.bought, b.bought)
-}
-
-// add puts items on the list one after the other, so the same name twice in
-// one call is a duplicate too.
-func (l list) add(items []Item) (list, []AddEntry) {
-	next := list{open: l.Open(), bought: l.Bought()}
-	var entries []AddEntry
-	for _, it := range items {
-		if i := indexOf(next.open, it.name); i >= 0 {
-			cur := next.open[i]
-			if it.quantity.IsZero() || it.quantity == cur.quantity {
-				entries = append(entries, AddEntry{Item: cur, Outcome: outcomeAlreadyListed})
+			if i := next.indexOpen(in.Name); i >= 0 {
+				old := next.items[i]
+				upd := old
+				if !in.Quantity.IsZero() {
+					upd.rec.Quantity = in.Quantity
+				}
+				if !cat.IsZero() {
+					upd.rec.Category = cat
+				}
+				if !in.BuyOn.IsZero() {
+					upd.rec.BuyOn = in.BuyOn
+				}
+				e := entry{item: old, outcome: outcomeAlreadyListed, unknown: unknown}
+				if upd.rec != old.rec {
+					next.items[i] = upd
+					e.item, e.outcome, e.before = upd, outcomeUpdated, &old
+					anyChange = true
+				}
+				entries = append(entries, e)
 				continue
 			}
-			prev := cur.quantity
-			cur.quantity = it.quantity
-			next.open[i] = cur
-			entries = append(entries, AddEntry{Item: cur, Outcome: outcomeUpdated, Previous: prev})
+			next.items = append(next.items, item{rec: ItemRecord{
+				Name: in.Name, Quantity: in.Quantity, Category: cat, BuyOn: in.BuyOn, Status: statusOpen, AddedAt: now,
+			}})
+			entries = append(entries, entry{item: next.items[len(next.items)-1], outcome: outcomeAdded, unknown: unknown})
+			anyChange = true
+		}
+		today := s.today()
+		for _, e := range entries {
+			ae := AddEntry{Item: s.view(next, s.lang, today, e.item), Outcome: e.outcome, UnknownCategory: e.unknown}
+			if e.before != nil {
+				ae.Before = s.view(next, s.lang, today, *e.before)
+			}
+			res.Entries = append(res.Entries, ae)
+			if !e.unknown.IsZero() && res.Known == nil {
+				res.Known = s.categoryViews(next, s.lang)
+			}
+		}
+		if !anyChange {
+			return next, ErrNoChange
+		}
+		return next, nil
+	})
+	res.Changed = changed
+	return res, err
+}
+
+func (s *service) List(ctx context.Context, q ListQuery) (Listing, error) {
+	stored, err := s.store.Load(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
+	sh := asShop(stored)
+	lang := s.language(q.Language)
+	today := s.today()
+	var only CategoryID
+	if !q.Category.IsZero() {
+		id, ok := sh.resolve(q.Category)
+		if !ok {
+			return Listing{}, s.unknownCategory(sh, q.Category)
+		}
+		only = id
+	}
+	out := Listing{Language: lang, Today: today}
+	// Groups follow the order of the categories; items without one come last.
+	order := []CategoryID{}
+	for _, c := range sh.cats {
+		order = append(order, c.id)
+	}
+	order = append(order, CategoryID{})
+	for _, id := range order {
+		if !only.IsZero() && id != only {
 			continue
 		}
-		// A category that is already on the list keeps its spelling.
-		for _, o := range next.open {
-			if o.category.key() == it.category.key() {
-				it.category = o.category
-				break
-			}
-		}
-		next.open = append(next.open, it)
-		entries = append(entries, AddEntry{Item: it, Outcome: outcomeAdded})
-	}
-	return next, entries
-}
-
-// check moves the open items the names mean to the bought ones. Every name
-// is matched against the list as it was when the call started, so the result
-// does not depend on the order of the names. A name that only fits a bought
-// item, or items that an earlier name of the call already moved, is reported
-// as already bought.
-func (l list) check(names []Name) (list, []MatchEntry) {
-	var entries []MatchEntry
-	var moved []int
-	for _, n := range names {
-		hits, cands := match(l.open, n)
-		switch {
-		case len(cands) > 0:
-			entries = append(entries, MatchEntry{Name: n, Outcome: outcomeAmbiguous, Items: cands})
-		case len(hits) > 0:
-			fresh := slices.DeleteFunc(slices.Clone(hits), func(h int) bool { return slices.Contains(moved, h) })
-			if len(fresh) == 0 {
-				entries = append(entries, MatchEntry{Name: n, Outcome: outcomeAlreadyBought, Items: pick(l.open, hits)})
+		var items []item
+		for _, it := range sh.items {
+			if !it.IsOpen() || it.rec.Category != id {
 				continue
 			}
-			moved = append(moved, fresh...)
-			entries = append(entries, MatchEntry{Name: n, Outcome: outcomeChecked, Items: pick(l.open, fresh)})
-		default:
-			if bh, _ := match(l.bought, n); len(bh) > 0 {
-				entries = append(entries, MatchEntry{Name: n, Outcome: outcomeAlreadyBought, Items: pick(l.bought, bh)})
-			} else {
-				entries = append(entries, MatchEntry{Name: n, Outcome: outcomeNotFound})
+			if !q.OnOrBefore.IsZero() && it.rec.BuyOn.After(q.OnOrBefore) {
+				continue
+			}
+			items = append(items, it)
+		}
+		if len(items) == 0 {
+			continue
+		}
+		slices.SortStableFunc(items, func(a, b item) int {
+			da, db := a.rec.BuyOn, b.rec.BuyOn
+			switch {
+			case da.IsZero() && db.IsZero():
+				return 0
+			case da.IsZero():
+				return 1
+			case db.IsZero():
+				return -1
+			}
+			return compareStrings(da.String(), db.String())
+		})
+		g := Group{Category: id, Name: noCategory(lang)}
+		if c, ok := sh.category(id); ok {
+			name, _ := c.Display(lang, s.lang)
+			g.Name = name.String()
+		}
+		for _, it := range items {
+			g.Items = append(g.Items, s.view(sh, lang, today, it))
+		}
+		out.Groups = append(out.Groups, g)
+	}
+	if q.IncludeBought {
+		for _, it := range sh.items {
+			if it.IsBought() && (only.IsZero() || it.rec.Category == only) {
+				out.Bought = append(out.Bought, s.view(sh, lang, today, it))
 			}
 		}
 	}
-	next := list{open: without(l.open, moved), bought: l.Bought()}
-	for _, it := range pick(l.open, moved) {
-		next.bought = append(next.bought, it.bought())
-	}
-	return next, entries
+	return out, nil
 }
 
-// remove deletes the items the names mean, from both sections, matching
-// against the list as it was when the call started. A name that is open and
-// bought at once removes both.
-func (l list) remove(names []Name) (list, []MatchEntry) {
-	all := append(l.Open(), l.bought...)
-	var entries []MatchEntry
-	var gone []int
+// noCategory is the heading of the items without a category.
+func noCategory(l Language) string {
+	if l.s == "de" || strings.HasPrefix(l.s, "de-") {
+		return "ohne Kategorie"
+	}
+	return "no category yet"
+}
+
+// unknownCategory is the error for a category a caller named that does not
+// exist; it lists the known ones.
+func (s *service) unknownCategory(sh shop, r CategoryRef) error {
+	var known []string
+	for _, v := range s.categoryViews(sh, s.lang) {
+		known = append(known, fmt.Sprintf("%s (%s)", v.Name, v.ID))
+	}
+	return fmt.Errorf("%w: unknown category %q; known: %s", ErrInvalid, r, strings.Join(known, ", "))
+}
+
+func (s *service) Categories(ctx context.Context, l Language) ([]CategoryView, error) {
+	stored, err := s.store.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.categoryViews(asShop(stored), s.language(l)), nil
+}
+
+func (s *service) SaveCategory(ctx context.Context, in SaveCategory) (SavedCategory, error) {
+	var res SavedCategory
+	var target CategoryID
+	var first Label
+	for _, l := range sortedLangs(in.Names) {
+		if len(in.Names[l]) > 0 && first.IsZero() {
+			first = in.Names[l][0]
+		}
+	}
+	if first.IsZero() {
+		return res, fmt.Errorf("%w: pass at least one name", ErrInvalid)
+	}
+	sh, changed, err := s.update(ctx, func(next shop) (shop, error) {
+		res = SavedCategory{}
+		if in.Category.IsZero() {
+			c, err := newCategory(CategoryID{}, in.Names)
+			if err != nil {
+				return shop{}, err
+			}
+			for _, l := range c.Labels() {
+				if o, ok := next.owner(l); ok {
+					return shop{}, s.collision(l, o)
+				}
+				res.Added = append(res.Added, l)
+			}
+			next.cats = append(next.cats, c)
+			res.Outcome = outcomeCreated
+			return next, nil
+		}
+		id, ok := next.resolve(in.Category)
+		if !ok {
+			return shop{}, s.unknownCategory(next, in.Category)
+		}
+		target = id
+		i := slices.IndexFunc(next.cats, func(c category) bool { return c.id == id })
+		c := next.cats[i]
+		for _, lang := range sortedLangs(in.Names) {
+			var add []Label
+			for _, l := range in.Names[lang] {
+				if l.IsZero() {
+					return shop{}, fmt.Errorf("%w: a category name must not be empty", ErrInvalid)
+				}
+				if o, ok := next.owner(l); ok && o.id != id {
+					return shop{}, s.collision(l, o)
+				}
+				if slices.ContainsFunc(c.Names(lang), func(x Label) bool { return x.key() == l.key() }) ||
+					slices.ContainsFunc(add, func(x Label) bool { return x.key() == l.key() }) {
+					continue
+				}
+				add = append(add, l)
+			}
+			if len(add) > 0 {
+				c = c.with(lang, add)
+				res.Added = append(res.Added, add...)
+			}
+		}
+		if len(res.Added) == 0 {
+			return next, ErrNoChange
+		}
+		if _, err := newCategory(id, c.names); err != nil {
+			return shop{}, err
+		}
+		next.cats[i] = c
+		res.Outcome = outcomeExtended
+		return next, nil
+	})
+	if err != nil {
+		return SavedCategory{}, err
+	}
+	if !changed {
+		res.Outcome = outcomeUnchanged
+	}
+	stored := asShop(sh)
+	var c category
+	var found bool
+	if target.IsZero() {
+		c, found = stored.owner(first)
+	} else {
+		c, found = stored.category(target)
+	}
+	if !found {
+		return SavedCategory{}, errors.New("the category was saved but could not be read back")
+	}
+	res.Category = s.categoryView(c, s.lang)
+	return res, nil
+}
+
+func (s *service) collision(l Label, o category) error {
+	name, _ := o.Display(s.lang, s.lang)
+	return fmt.Errorf("%w: the name %q already belongs to category %s (%s)", ErrConflict, l, o.id, name)
+}
+
+// matchRaw is one name of Check, Update or Remove with the items (indexes in
+// the base items of the call) it meant.
+type matchRaw struct {
+	name    Name
+	outcome Outcome
+	idx     []int
+}
+
+// byName runs apply on the shop and turns what it found into a result. apply
+// returns the changed shop, the items its indexes refer to, one matchRaw per
+// name, and whether anything changed.
+func (s *service) byName(ctx context.Context, names []Name, apply func(shop) (shop, []item, []matchRaw, bool)) (MatchResult, error) {
+	if err := checkBatch("names", len(names)); err != nil {
+		return MatchResult{}, err
+	}
 	for _, n := range names {
-		hits, cands := match(all, n)
-		switch {
-		case len(cands) > 0:
-			entries = append(entries, MatchEntry{Name: n, Outcome: outcomeAmbiguous, Items: cands})
-		case len(hits) > 0:
-			gone = append(gone, hits...)
-			entries = append(entries, MatchEntry{Name: n, Outcome: outcomeRemoved, Items: pick(all, hits)})
-		default:
-			entries = append(entries, MatchEntry{Name: n, Outcome: outcomeNotFound})
+		if n.IsZero() {
+			return MatchResult{}, fmt.Errorf("%w: an empty name", ErrInvalid)
 		}
 	}
-	var next list
-	for i, it := range all {
-		switch {
-		case slices.Contains(gone, i):
-		case i < len(l.open):
-			next.open = append(next.open, it)
-		default:
-			next.bought = append(next.bought, it)
+	var res MatchResult
+	_, changed, err := s.update(ctx, func(cur shop) (shop, error) {
+		next, base, raws, did := apply(cur)
+		res = MatchResult{}
+		today := s.today()
+		for _, r := range raws {
+			e := MatchEntry{Name: r.name, Outcome: r.outcome}
+			for _, i := range r.idx {
+				e.Items = append(e.Items, s.view(next, s.lang, today, base[i]))
+			}
+			res.Entries = append(res.Entries, e)
+			if r.outcome == outcomeUnknownCategory && res.Known == nil {
+				res.Known = s.categoryViews(next, s.lang)
+			}
 		}
+		if !did {
+			return next, ErrNoChange
+		}
+		return next, nil
+	})
+	res.Changed = changed
+	return res, err
+}
+
+func (s *service) Check(ctx context.Context, m ByName) (MatchResult, error) {
+	return s.byName(ctx, m.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
+		open := sh.pool(item.IsOpen)
+		bought := sh.pool(item.IsBought)
+		var raws []matchRaw
+		var moved []int
+		for _, n := range m.Names {
+			hits, cands := sh.match(open, n)
+			switch {
+			case len(cands) > 0:
+				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
+			case len(hits) > 0:
+				fresh := slices.DeleteFunc(slices.Clone(hits), func(h int) bool { return slices.Contains(moved, h) })
+				if len(fresh) == 0 {
+					raws = append(raws, matchRaw{n, outcomeAlreadyBought, hits})
+					continue
+				}
+				moved = append(moved, fresh...)
+				raws = append(raws, matchRaw{n, outcomeChecked, fresh})
+			default:
+				if bh, _ := sh.match(bought, n); len(bh) > 0 {
+					raws = append(raws, matchRaw{n, outcomeAlreadyBought, bh})
+				} else {
+					raws = append(raws, matchRaw{n, outcomeNotFound, nil})
+				}
+			}
+		}
+		now := stamp(s.clock.Now())
+		for _, i := range moved {
+			sh.items[i].rec.Status = statusBought
+			sh.items[i].rec.BoughtAt = now
+		}
+		return sh, sh.items, raws, len(moved) > 0
+	})
+}
+
+func (s *service) Remove(ctx context.Context, m ByName) (MatchResult, error) {
+	return s.byName(ctx, m.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
+		pool := sh.pool(func(item) bool { return true })
+		var raws []matchRaw
+		var del []int
+		for _, n := range m.Names {
+			hits, cands := sh.match(pool, n)
+			switch {
+			case len(cands) > 0:
+				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
+			case len(hits) > 0:
+				del = append(del, hits...)
+				raws = append(raws, matchRaw{n, outcomeRemoved, hits})
+			default:
+				raws = append(raws, matchRaw{n, outcomeNotFound, nil})
+			}
+		}
+		base := slices.Clone(sh.items)
+		var kept []item
+		for i, it := range base {
+			if !slices.Contains(del, i) {
+				kept = append(kept, it)
+			}
+		}
+		sh.items = kept
+		return sh, base, raws, len(del) > 0
+	})
+}
+
+func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error) {
+	if u.Category == nil && u.BuyOn == nil && u.Quantity == nil {
+		return MatchResult{}, fmt.Errorf("%w: pass at least one of category, buy_on, quantity", ErrInvalid)
 	}
-	return next, entries
+	return s.byName(ctx, u.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
+		var cat CategoryID
+		unknown := false
+		if u.Category != nil && !u.Category.IsZero() {
+			id, ok := sh.resolve(*u.Category)
+			cat, unknown = id, !ok
+		}
+		open := sh.pool(item.IsOpen)
+		var raws []matchRaw
+		did := false
+		for _, n := range u.Names {
+			hits, cands := sh.match(open, n)
+			switch {
+			case len(cands) > 0:
+				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
+			case len(hits) == 0:
+				raws = append(raws, matchRaw{n, outcomeNotFound, nil})
+			case unknown:
+				raws = append(raws, matchRaw{n, outcomeUnknownCategory, hits})
+			default:
+				outcome := outcomeUnchanged
+				for _, i := range hits {
+					old := sh.items[i].rec
+					if u.Category != nil {
+						sh.items[i].rec.Category = cat
+					}
+					if u.BuyOn != nil {
+						sh.items[i].rec.BuyOn = *u.BuyOn
+					}
+					if u.Quantity != nil {
+						sh.items[i].rec.Quantity = *u.Quantity
+					}
+					if sh.items[i].rec != old {
+						outcome, did = outcomeUpdated, true
+					}
+				}
+				raws = append(raws, matchRaw{n, outcome, hits})
+			}
+		}
+		return sh, sh.items, raws, did
+	})
+}
+
+func (s *service) ClearBought(ctx context.Context, q ClearQuery) (Cleared, error) {
+	var res Cleared
+	_, changed, err := s.update(ctx, func(next shop) (shop, error) {
+		var only CategoryID
+		if !q.Category.IsZero() {
+			id, ok := next.resolve(q.Category)
+			if !ok {
+				return shop{}, s.unknownCategory(next, q.Category)
+			}
+			only = id
+		}
+		res = Cleared{}
+		now := stamp(s.clock.Now())
+		var cleared []item
+		var kept []item
+		for _, it := range next.items {
+			if it.IsBought() && (only.IsZero() || it.rec.Category == only) {
+				cleared = append(cleared, it)
+				it.rec.Status, it.rec.ArchivedAt = statusArchived, now
+				// Archived items leave the shop; the adapter keeps them.
+				kept = append(kept, it)
+				continue
+			}
+			kept = append(kept, it)
+		}
+		res.Items = s.views(next, cleared)
+		if len(cleared) == 0 {
+			return next, ErrNoChange
+		}
+		next.items = kept
+		return next, nil
+	})
+	res.Changed = changed
+	return res, err
+}
+
+func sortedLangs(m map[Language][]Label) []Language {
+	langs := make([]Language, 0, len(m))
+	for l := range m {
+		langs = append(langs, l)
+	}
+	slices.SortFunc(langs, func(a, b Language) int { return compareStrings(a.s, b.s) })
+	return langs
 }

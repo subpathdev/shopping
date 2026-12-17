@@ -1,6 +1,6 @@
 // Command shopping is the shopping list service: the list in SQLite, an HTTP
-// API on one port and MCP tools on another and, later, a phone-friendly web
-// app (ADR-0027).
+// API and, later, a phone-friendly web app on one port and the MCP tools on
+// another (ADR-0027, ADR-0028).
 //
 //	shopping [serve]   run both endpoints
 //	shopping version
@@ -81,13 +81,20 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 	if err != nil {
 		return nil, err
 	}
-	svc := shopping.NewService(db)
+	var clock systemClock
+	set := shopping.Settings{DefaultLanguage: cfg.DefaultLanguage, Location: cfg.Location}
+	svc := shopping.NewService(db, clock, set)
 	return &app{
 		cfg: cfg, log: log, db: db,
-		api: httpapi.New(svc, shopping.NewSync(db), log),
+		api: httpapi.New(svc, shopping.NewSync(db, clock, set), log),
 		mcp: mcpserver.New(svc, version, log).Handler(),
 	}, nil
 }
+
+// systemClock is the real time.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
 
 // run serves both endpoints until ctx ends or one of them fails.
 func (a *app) run(ctx context.Context) error {
