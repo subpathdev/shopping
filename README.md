@@ -8,32 +8,89 @@ Status: domain, SQLite adapter, HTTP API, MCP tools and the web app are in place
 
 ## Plan
 
-1. Domain `internal/shopping` (done): item values, duplicate and matching
-   rules, the `Service` use cases and the `ShoppingList` port. Taken from the
-   first version in the `notes-mcp` branch `feat/shopping-list-tools`, without
-   its Git and Markdown parts (no client name, no commit message; a result says
-   `Changed`).
+The decision is ADR-0027 (accepted; the service, eight tools, categories with
+names per language) and ADR-0028 (HTTP API and offline-first PWA).
+
+1. Domain `internal/shopping` (done): item and category values, the rules
+   (open names are unique, matching, categories by name, alias or ID in any
+   language, buy-on dates), the `Service` use cases for the eight tools, the
+   `Sync` use case for queued operations, and the `ShoppingList` port.
 2. Adapter `internal/sqlite` (done): the port on a SQLite file (pure Go driver,
-   one transaction per change), with `Backup` and a tested restore (ADR-0007).
+   one transaction per change, versioned migrations with the seed categories),
+   with `Backup` and a tested restore (ADR-0007).
 3. Transports (done): `internal/httpapi` from an OpenAPI spec, and
-   `internal/mcpserver` with `add_items`, `list_items`, `check_items`,
-   `remove_items`, `clear_checked`.
+   `internal/mcpserver` with the eight tools.
 4. The PWA in `internal/webapp` (done): installable, keeps a local copy and a
    queue of changes, and syncs when there is signal again.
 5. Dockerfile, image and release jobs in CI, Pocket ID API and gateway routes
    in the lab repos.
 
+## Domain rules (ADR-0027)
+
+- **One items table:** an item has a name, a quantity (free text), a category
+  (or none yet), a buy-on date (or none) and a status: open, bought, archived.
+  A list is a view: the open items of a category, optionally due by a day.
+- **Duplicates:** an open name (ignoring case and spacing) exists once. Adding
+  it again reports `already_listed`; a quantity, category or date passed with it
+  replaces the old one (`updated`). Bought and archived items don't count.
+- **Matching** of item names for `check_items`, `update_items`, `remove_items`:
+  an exact name wins, otherwise a unique substring. A name that fits several
+  items (`ambiguous`, with the candidates) or none (`not_found`) changes
+  nothing; the other names of the call still apply. Names are matched against
+  the list as it was at the start of the call, so their order does not matter.
+- **Categories** are integer IDs (never reused) with names per language tag;
+  the first name of a language is its display name, the others are aliases. A
+  category is given by a name or alias in any language (exact, ignoring case)
+  or by its ID. A name belongs to one category only; `save_category` refuses a
+  collision. Item names are not translated.
+- **Unknown category:** `add_items` still adds the item, without a category,
+  and reports `unknown_category` with the known ones; `update_items` changes
+  nothing for that item. Only `save_category` creates a category.
+- **Language:** answers use the `language` of the call, else the default
+  (`DEFAULT_LANGUAGE`, `de`); a category without a name in it falls back to the
+  default, then to any name.
+- **Limits:** 50 items or names per call, 100 operations per sync, 500 open and
+  500 bought items, 100 categories.
+- **`clear_bought`** archives (hides) bought items, optionally of one category;
+  the history stays in the database.
+
+## Storage (ADR-0027, ADR-0007)
+
+One SQLite file, `$DATA_DIR/shopping.db`. Migrations are versioned in
+`PRAGMA user_version`; the first creates the tables and seeds the categories
+1 supermarket (de: Supermarkt, Aldi, Rewe, Lidl; en: supermarket, grocery
+store), 2 drugstore (Drogerie, dm, Rossmann), 3 furniture (Möbelhaus, Ikea;
+furniture store, Ikea), 4 hardware (Baumarkt) and 5 pharmacy (Apotheke), with
+English names added for the last three. A database from a newer version is
+refused. The seed is data, not code: names are changed by voice
+(`save_category`), never by a new migration.
+
+- `items`: `name`, `quantity`, `category_id`, `buy_on`, `status` (open, bought,
+  archived), `added_at`, `bought_at`, `archived_at`. A unique index allows one
+  open item per name (ignoring case); `remove_items` deletes, `clear_bought`
+  archives, which keeps the history.
+- `category` (integer, AUTOINCREMENT, never reused) and `category_name`
+  (language tag, position, display flag, name; a name is unique per language).
+- `applied_ops`: the last 10 000 operation IDs of clients (ADR-0028).
+
+**Backup and loss (ADR-0007):** `Backup` writes a consistent snapshot with
+`VACUUM INTO`; opening the copy as the database is the restore (tested). The
+shared off-node backup is still the open follow-up of ADR-0007, so until it
+exists the data lives on one disk. Losing the database loses the open items and
+the history, which is accepted as low impact.
+
 ## Code layout
 
 | Path | Contents |
 | :--- | :--- |
-| `internal/shopping` | Domain: `Name`, `Quantity`, `Category`, `Item`, `List`, the `Service` and the `ShoppingList` port; matching and duplicate rules |
-| `internal/sqlite` | Adapter: the `ShoppingList` port on a SQLite file; `Backup` writes a consistent copy (`VACUUM INTO`), which opened as the database is the restore |
+| `internal/shopping` | Domain: values (`Name`, `Quantity`, `Label`, `Language`, `Date`, `CategoryID`, `CategoryRef`, `OpID`), entities (`Item`, `Category`, `Shop`), the `Service` and `Sync` use cases and the `ShoppingList` / `OnceList` ports |
+| `internal/sqlite` | Adapter: the `OnceList` port on a SQLite file with the tables `items`, `category`, `category_name`, `applied_ops`; migrations in `migrate.go`; `Backup` writes a consistent copy (`VACUUM INTO`), which opened as the database is the restore |
 | `internal/httpapi` | Transport: the HTTP API of `api/openapi.yaml` on the use cases (`Service`, `Sync`); `gen/` is generated by oapi-codegen and never edited |
-| `internal/mcpserver` | Transport: the MCP endpoint with the five tools on `shopping.Service`; `api/mcp-tools.json` is the `tools/list` snapshot (`go test ./cmd/shopping -update`) |
+| `internal/mcpserver` | Transport: the MCP endpoint with the eight tools on `shopping.Service`; `api/mcp-tools.json` is the `tools/list` snapshot (`go test ./cmd/shopping -update`) |
 | `internal/webapp` | The web app (PWA), embedded and served at `/` on the API port: `static/` holds the files (no build step), `state.js` the pure list and queue logic, `state.test.js` its tests |
 | `internal/config` | Environment configuration |
 | `api/openapi.yaml` | The API, spec first |
+| `internal/shopping/shoppingtest` | In-memory store and clock for tests |
 | `cmd/shopping` | Thin `main` |
 
 ## HTTP API
@@ -41,16 +98,24 @@ Status: domain, SQLite adapter, HTTP API, MCP tools and the web app are in place
 The service has **no authentication of its own**: the gateway in front of it
 checks who may call it, and nothing else may reach the port.
 
-- `GET /api/v1/list?category=&include_bought=` returns the open items grouped
-  by category, and the bought ones on request.
+- `GET /api/v1/list?category=&on_or_before=&language=&include_bought=` returns
+  the open items grouped by category (display name in `language` plus the ID,
+  then by buy-on date, overdue ones marked), and the bought ones on request.
+  `category` is a name or alias in any language, or the ID; `on_or_before` also
+  returns the undated items.
+- `GET /api/v1/categories?language=` returns the categories with ID, display
+  name and aliases.
 - `POST /api/v1/sync` applies a queue of operations (`add`, `check`, `remove`,
   `clear`), each with an ID the client chose, and returns one result per
   operation and the list including the bought items. An operation is applied
   at most once, ever (the last 10000 IDs are remembered), so a client that
   lost the answer sends the whole queue again; the repeats come back as
   `duplicate`. A wrong operation is `rejected` and does not stop the others.
-  1 to 100 operations per call; matching, duplicates and limits are the
-  domain's, see ADR-0027.
+  1 to 100 operations per call. `add` takes `{name, quantity?, category?,
+  buy_on?}`; an unknown category is reported as `unknown_category` and the item
+  gets none. For a changed quantity, category or buy-on date the later
+  operation wins: `add` for an open name replaces them. `update_items` is a
+  tool for Claude and has no operation; a phone re-adds the item.
 - `GET /healthz` answers `ok`.
 
 | Variable | Default | Meaning |
@@ -58,6 +123,8 @@ checks who may call it, and nothing else may reach the port.
 | `SHOPPING_ADDR` | `:8080` | Where the HTTP API listens |
 | `SHOPPING_MCP_ADDR` | `:8081` | Where the MCP endpoint (`/mcp`) listens; must differ |
 | `DATA_DIR` | `data` | The database is `$DATA_DIR/shopping.db` |
+| `DEFAULT_LANGUAGE` | `de` | Language of category names when a call passes none |
+| `TIMEZONE` | `Europe/Berlin` | Decides what "today" is, for overdue dates |
 
 After changing the spec, run `go generate ./...`; CI fails if the generated
 code is out of date.
@@ -69,9 +136,15 @@ once with signal and add it to the home screen; after that it opens without
 signal (a service worker caches the app's files, named by a hash of them, so a
 new version replaces the old one).
 
-- It keeps the last list from the server and a **queue of changes** in the
-  phone's local storage. A tap on an item (bought), the × (remove), adding an
-  item and "Clear bought" apply at once to what you see and join the queue.
+- It keeps the last list and the categories from the server and a **queue of
+  changes** in the phone's local storage. A tap on an item (bought), the ×
+  (remove), adding an item (name, quantity, category, buy-on date) and "Clear
+  bought" apply at once to what you see and join the queue.
+- Items are grouped by category, with the buy-on date on the row and overdue
+  dates marked. The category field offers the names and aliases the service
+  knows (in the language of the phone, else the default); the page matches what
+  you typed to a category as well as it can, and the server has the last word:
+  an unknown category leaves the item without one and shows a message.
 - The queue is sent to `POST /api/v1/sync` whenever there is a chance: at
   start, when the page becomes visible, when the phone goes online, after each
   change, and by tapping the status chip. Without signal it retries after 3,
@@ -80,7 +153,7 @@ new version replaces the old one).
   laid on top, so a change made while syncing is not lost. A change the server
   refuses for good is dropped with a message.
 - A bought item can be put back with a tap (it is added again as an open
-  item; "Clear bought" empties the list below).
+  item; "Clear bought" archives the list below).
 - No inline script or style: the content security policy allows only the
   app's own files and the service's own API.
 
@@ -91,23 +164,26 @@ connection is harmless, but the first load and every sync need one.
 
 On `SHOPPING_MCP_ADDR`, Streamable HTTP at `/mcp`, the same rules as the API
 and no authentication of its own (the gateway checks callers, and the two
-ports can be routed to different clients):
+ports can be routed to different clients). The eight tools of ADR-0027, all
+batch calls (1 to 50 items or names):
 
-- `add_items` takes 1 to 50 `{name, quantity?, category?}`. An item that is
-  already open is `already_listed`; a quantity passed for it replaces the old
-  one (`updated`). Quantities are free text and never added up; the category
-  defaults to `Other`.
-- `list_items` (read-only) groups the open items by category; `category`
-  filters, `include_bought` adds the bought ones.
-- `check_items` and `remove_items` take 1 to 50 `names`. A name matches an item
-  by its exact name (ignoring case), otherwise as a part of exactly one item
-  name, against the list as it was when the call started. A name that fits
-  several items is `ambiguous` (returned with its candidates), one that fits
-  none is `not_found`; neither changes anything, the other names still apply.
-  `check_items` moves open items to bought; `remove_items` deletes from both.
-- `clear_checked` empties the bought items and returns them.
+| Tool | What it does |
+| :--- | :--- |
+| `add_items` | Adds `{name, quantity?, category?, buy_on?}`. An item already open is `already_listed`; a quantity, category or date passed for it replaces the old one (`updated`). An unknown category still adds the item, without one, and reports `unknown_category` with the known categories |
+| `list_items` | Read-only. Open items by category (name in `language`, plus the ID), then by buy-on date, overdue marked; `category`, `on_or_before` (also returns undated items) and `include_bought` |
+| `list_categories` | Read-only. The categories with ID, display name and aliases in `language` |
+| `save_category` | Creates a category from `names` (language tag to names, first is the display name), or with `category` adds names, aliases or a language. A name of another category is refused |
+| `check_items` | Marks matching open items as bought |
+| `update_items` | Changes `category`, `buy_on` or `quantity` of matching open items; `""` clears category or date; an unknown category changes nothing and is reported |
+| `remove_items` | Deletes matching items, open or bought |
+| `clear_bought` | Archives the bought items of one category or all, keeping the history |
 
-Every answer says per item or name what happened, and `changed`.
+A name for `check_items`, `update_items` and `remove_items` matches an item by
+its exact name (ignoring case), otherwise as a part of exactly one item name,
+against the list as it was when the call started. A name that fits several
+items is `ambiguous` (with its candidates), one that fits none is `not_found`;
+neither changes anything, the other names still apply. Every answer says per
+item or name what happened, and `changed`.
 
 ## Development
 

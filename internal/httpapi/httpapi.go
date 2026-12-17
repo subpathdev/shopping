@@ -52,7 +52,7 @@ type server struct {
 // failure is the error response for err: the caller's mistakes say what is
 // wrong, anything else is logged and hidden.
 func (s *server) failure(op string, err error) (status int, msg string) {
-	for _, known := range []error{shopping.ErrInvalid, shopping.ErrTooLarge} {
+	for _, known := range []error{shopping.ErrInvalid, shopping.ErrTooLarge, shopping.ErrConflict} {
 		if errors.Is(err, known) {
 			return http.StatusBadRequest, err.Error()
 		}
@@ -62,26 +62,37 @@ func (s *server) failure(op string, err error) (status int, msg string) {
 }
 
 func (s *server) GetList(ctx context.Context, req gen.GetListRequestObject) (gen.GetListResponseObject, error) {
-	q := shopping.ListQuery{}
-	if req.Params.IncludeBought != nil {
-		q.IncludeBought = *req.Params.IncludeBought
+	bad := func(msg string) (gen.GetListResponseObject, error) {
+		return gen.GetList400JSONResponse{ErrorJSONResponse: gen.ErrorJSONResponse{Error: msg}}, nil
 	}
-	if req.Params.Category != nil && *req.Params.Category != "" {
-		c, err := shopping.ParseCategory(*req.Params.Category)
-		if err != nil {
-			return gen.GetList400JSONResponse{ErrorJSONResponse: gen.ErrorJSONResponse{Error: err.Error()}}, nil
-		}
-		q.Category, q.ByCategory = c, true
+	q, err := listQuery(req.Params)
+	if err != nil {
+		return bad(err.Error())
 	}
 	l, err := s.svc.List(ctx, q)
 	if err != nil {
 		status, msg := s.failure("get_list", err)
 		if status == http.StatusBadRequest {
-			return gen.GetList400JSONResponse{ErrorJSONResponse: gen.ErrorJSONResponse{Error: msg}}, nil
+			return bad(msg)
 		}
 		return gen.GetList500JSONResponse{Error: msg}, nil
 	}
 	return gen.GetList200JSONResponse(wireList(l, q.IncludeBought)), nil
+}
+
+func (s *server) GetCategories(ctx context.Context, req gen.GetCategoriesRequestObject) (gen.GetCategoriesResponseObject, error) {
+	l, err := optionalLanguage(req.Params.Language)
+	if err == nil {
+		var cats []shopping.CategoryView
+		if cats, err = s.svc.Categories(ctx, l); err == nil {
+			return gen.GetCategories200JSONResponse(wireCategories(cats)), nil
+		}
+	}
+	status, msg := s.failure("get_categories", err)
+	if status == http.StatusBadRequest {
+		return gen.GetCategories400JSONResponse{ErrorJSONResponse: gen.ErrorJSONResponse{Error: msg}}, nil
+	}
+	return gen.GetCategories500JSONResponse{Error: msg}, nil
 }
 
 func (s *server) Sync(ctx context.Context, req gen.SyncRequestObject) (gen.SyncResponseObject, error) {
@@ -90,6 +101,10 @@ func (s *server) Sync(ctx context.Context, req gen.SyncRequestObject) (gen.SyncR
 	}
 	if req.Body == nil {
 		return bad("the body is missing")
+	}
+	lang, err := optionalLanguage(req.Params.Language)
+	if err != nil {
+		return bad(err.Error())
 	}
 	var ops []shopping.Operation
 	for i, w := range req.Body.Operations {
@@ -102,7 +117,7 @@ func (s *server) Sync(ctx context.Context, req gen.SyncRequestObject) (gen.SyncR
 	results, err := s.sync.Apply(ctx, ops)
 	if err == nil {
 		var l shopping.Listing
-		if l, err = s.svc.List(ctx, shopping.ListQuery{IncludeBought: true}); err == nil {
+		if l, err = s.svc.List(ctx, shopping.ListQuery{IncludeBought: true, Language: lang}); err == nil {
 			out := gen.SyncResponse{Results: []gen.OperationResult{}, List: wireList(l, true)}
 			for _, r := range results {
 				out.Results = append(out.Results, wireResult(r))

@@ -38,8 +38,8 @@ type OnceList interface {
 	// UpdateOnce is Update, but only if id has not been applied before; it
 	// records id in the same step. applied is false if it had been, and
 	// change was not called. If change returns ErrNoChange, id is recorded
-	// all the same and UpdateOnce returns that error.
-	UpdateOnce(ctx context.Context, id OpID, change func(List) (List, error)) (applied bool, err error)
+	// all the same and the error is returned.
+	UpdateOnce(ctx context.Context, id OpID, change func(Shop) (Shop, error)) (sh Shop, applied bool, err error)
 }
 
 // Sync applies the queued operations of a client, the way a phone that was
@@ -61,16 +61,17 @@ const (
 	opClear
 )
 
-// Operation is one queued change: add, check, remove or clear.
+// Operation is one queued change: add, check, remove or clear bought.
 type Operation struct {
-	id    OpID
-	kind  opKind
-	items []Item
-	names []Name
+	id       OpID
+	kind     opKind
+	items    []NewItem
+	names    []Name
+	category CategoryRef
 }
 
 // AddOperation queues Add.
-func AddOperation(id OpID, items []Item) Operation {
+func AddOperation(id OpID, items []NewItem) Operation {
 	return Operation{id: id, kind: opAdd, items: items}
 }
 
@@ -84,8 +85,10 @@ func RemoveOperation(id OpID, names []Name) Operation {
 	return Operation{id: id, kind: opRemove, names: names}
 }
 
-// ClearOperation queues ClearChecked.
-func ClearOperation(id OpID) Operation { return Operation{id: id, kind: opClear} }
+// ClearOperation queues ClearBought; the zero category clears all.
+func ClearOperation(id OpID, c CategoryRef) Operation {
+	return Operation{id: id, kind: opClear, category: c}
+}
 
 // ID returns the operation's ID.
 func (o Operation) ID() OpID { return o.id }
@@ -100,14 +103,20 @@ type OperationResult struct {
 	Rejected error
 	Added    []AddEntry
 	Matched  []MatchEntry
-	Cleared  []Item
+	Cleared  []ItemView
 	Changed  bool
 }
 
-type syncer struct{ store OnceList }
+type syncer struct {
+	store OnceList
+	clock Clock
+	set   Settings
+}
 
 // NewSync returns the sync use case on store.
-func NewSync(store OnceList) Sync { return &syncer{store: store} }
+func NewSync(store OnceList, clock Clock, set Settings) Sync {
+	return &syncer{store: store, clock: clock, set: set}
+}
 
 func (s *syncer) Apply(ctx context.Context, ops []Operation) ([]OperationResult, error) {
 	if err := checkBatch("operations", len(ops)); err != nil {
@@ -137,7 +146,8 @@ func (s *syncer) Apply(ctx context.Context, ops []Operation) ([]OperationResult,
 }
 
 func (s *syncer) apply(ctx context.Context, op Operation) (OperationResult, error) {
-	svc := &service{store: s.store, once: s.store, id: op.id}
+	svc := newService(s.store, s.clock, s.set)
+	svc.once, svc.id = s.store, op.id
 	var r OperationResult
 	var err error
 	switch op.kind {
@@ -155,7 +165,7 @@ func (s *syncer) apply(ctx context.Context, op Operation) (OperationResult, erro
 		r.Matched, r.Changed = m.Entries, m.Changed
 	case opClear:
 		var c Cleared
-		c, err = svc.ClearChecked(ctx)
+		c, err = svc.ClearBought(ctx, ClearQuery{Category: op.category})
 		r.Cleared, r.Changed = c.Items, c.Changed
 	}
 	return r, err

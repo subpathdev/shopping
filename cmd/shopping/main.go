@@ -1,6 +1,6 @@
 // Command shopping is the shopping list service: the list in SQLite, an HTTP
-// API and the phone web app (PWA) on one port and MCP tools on another
-// (ADR-0027).
+// API and the phone web app (PWA) on one port and the MCP tools on another
+// (ADR-0027, ADR-0028).
 //
 //	shopping [serve]   run both endpoints
 //	shopping version
@@ -82,14 +82,16 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 	if err != nil {
 		return nil, err
 	}
+	var clock systemClock
+	set := shopping.Settings{DefaultLanguage: cfg.DefaultLanguage, Location: cfg.Location}
 	web, err := webapp.Handler()
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("web app: %w", err)
 	}
-	svc := shopping.NewService(db)
+	svc := shopping.NewService(db, clock, set)
 	// The API and /healthz are the API's; everything else is the web app.
-	api := httpapi.New(svc, shopping.NewSync(db), log)
+	api := httpapi.New(svc, shopping.NewSync(db, clock, set), log)
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	root.Handle("/healthz", api)
@@ -100,6 +102,11 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 		mcp: mcpserver.New(svc, version, log).Handler(),
 	}, nil
 }
+
+// systemClock is the real time.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
 
 // run serves both endpoints until ctx ends or one of them fails.
 func (a *app) run(ctx context.Context) error {
