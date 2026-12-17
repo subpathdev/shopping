@@ -230,3 +230,7 @@ tag and the next push retries.
 ## Catalog
 
 `catalog-info.yaml` describes the service and its two APIs (MCP tools from the `api/mcp-tools.json` snapshot, HTTP from `api/openapi.yaml`) for the lab catalog (Backstage). Where it runs and its data are set in the catalog repo, not here.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
