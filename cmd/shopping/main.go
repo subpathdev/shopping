@@ -49,7 +49,10 @@ func main() {
 }
 
 func serve(log *slog.Logger) error {
-	cfg := config.Load(os.Getenv)
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a, err := newApp(ctx, cfg, log)
@@ -76,8 +79,15 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 	if err != nil {
 		return nil, err
 	}
-	return &app{cfg: cfg, log: log, db: db, api: httpapi.New(shopping.NewService(db), shopping.NewSync(db), log)}, nil
+	var clock systemClock
+	set := shopping.Settings{DefaultLanguage: cfg.DefaultLanguage, Location: cfg.Location}
+	return &app{cfg: cfg, log: log, db: db, api: httpapi.New(shopping.NewService(db, clock, set), shopping.NewSync(db, clock, set), log)}, nil
 }
+
+// systemClock is the real time.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
 
 // run serves the API until ctx ends or the server fails.
 func (a *app) run(ctx context.Context) error {

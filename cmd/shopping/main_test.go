@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,9 +16,12 @@ import (
 
 func start(t *testing.T, dir string) (*app, *httptest.Server) {
 	t.Helper()
-	cfg := config.Load(func(k string) string {
+	cfg, err := config.Load(func(k string) string {
 		return map[string]string{"DATA_DIR": filepath.Join(dir, "data")}[k]
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, err := newApp(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +48,7 @@ func post(t *testing.T, url, body string) string {
 func TestServiceEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	queue := `{"operations":[
-		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Dairy"},{"name":"nutmeg"}]},
+		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Supermarkt","buy_on":"2026-12-19"},{"name":"nutmeg"}]},
 		{"id":"op-000002","type":"check","names":["milk"]}]}`
 	a, srv := start(t, dir)
 	if got := post(t, srv.URL+"/api/v1/sync", queue); !strings.Contains(got, `"status":"applied"`) || !strings.Contains(got, `"nutmeg"`) {
@@ -68,8 +72,28 @@ func TestServiceEndToEnd(t *testing.T) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, _ := io.ReadAll(res.Body)
-	if want := `{"bought":[{"name":"milk","quantity":"1 l"}],"open":[{"category":"Other","items":[{"name":"nutmeg"}]}]}`; strings.TrimSpace(string(b)) != want {
-		t.Errorf("list %s\nwant %s", b, want)
+	var l struct {
+		Open   []struct{ Category string }
+		Bought []struct {
+			Name, Category, Buy_on string
+			Category_id            int
+		}
+	}
+	if err := json.Unmarshal(b, &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Open) != 1 || l.Open[0].Category != "ohne Kategorie" || len(l.Bought) != 1 || l.Bought[0].Name != "milk" ||
+		l.Bought[0].Category != "Supermarkt" || l.Bought[0].Category_id != 1 || l.Bought[0].Buy_on != "2026-12-19" {
+		t.Errorf("list %s", b)
+	}
+	// The categories of the first migration are there.
+	res, err = http.Get(srv.URL + "/api/v1/categories?language=en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if b, _ = io.ReadAll(res.Body); !strings.Contains(string(b), `"furniture store"`) {
+		t.Errorf("categories %s", b)
 	}
 }
 

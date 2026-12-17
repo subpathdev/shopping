@@ -10,53 +10,30 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/subpathdev/shopping/internal/shopping"
+	"github.com/subpathdev/shopping/internal/shopping/shoppingtest"
 )
 
-// memList is a shopping.OnceList in memory.
-type memList struct {
-	list shopping.List
-	seen map[shopping.OpID]bool
-	err  error // fails every call
+// failing is a store whose calls all fail.
+type failing struct{ shopping.OnceList }
+
+var errDisk = errors.New("disk /secret/path is full")
+
+func (failing) Load(context.Context) (shopping.Shop, error) { return nil, errDisk }
+func (failing) Update(context.Context, func(shopping.Shop) (shopping.Shop, error)) (shopping.Shop, error) {
+	return nil, errDisk
 }
 
-func (m *memList) Load(context.Context) (shopping.List, error) {
-	if m.err != nil {
-		return nil, m.err
-	}
-	if m.list == nil {
-		return shopping.EmptyList(), nil
-	}
-	return m.list, nil
+func (failing) UpdateOnce(context.Context, shopping.OpID, func(shopping.Shop) (shopping.Shop, error)) (shopping.Shop, bool, error) {
+	return nil, false, errDisk
 }
 
-func (m *memList) Update(ctx context.Context, change func(shopping.List) (shopping.List, error)) error {
-	cur, err := m.Load(ctx)
-	if err != nil {
-		return err
-	}
-	next, err := change(cur)
-	if err != nil {
-		return err
-	}
-	m.list = next
-	return nil
-}
-
-func (m *memList) UpdateOnce(ctx context.Context, id shopping.OpID, change func(shopping.List) (shopping.List, error)) (bool, error) {
-	if m.seen[id] {
-		return false, nil
-	}
-	if m.seen == nil {
-		m.seen = map[shopping.OpID]bool{}
-	}
-	m.seen[id] = true
-	return true, m.Update(ctx, change)
-}
-
-func newHandler(m *memList) http.Handler {
-	return New(shopping.NewService(m), shopping.NewSync(m), slog.New(slog.NewTextHandler(io.Discard, nil)))
+func newHandler(store shopping.OnceList) http.Handler {
+	clock := shoppingtest.NewClock(time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC))
+	set := shopping.Settings{}
+	return New(shopping.NewService(store, clock, set), shopping.NewSync(store, clock, set), slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string) (int, map[string]any) {
@@ -74,89 +51,129 @@ func do(t *testing.T, h http.Handler, method, target, body string) (int, map[str
 	return rec.Code, out
 }
 
+func arr(v any) []any                { a, _ := v.([]any); return a }
+func obj(v any) map[string]any       { m, _ := v.(map[string]any); return m }
+func at(v any, i int) map[string]any { return obj(arr(v)[i]) }
+
 func TestSyncAndList(t *testing.T) {
-	h := newHandler(&memList{})
+	h := newHandler(shoppingtest.Seeded())
 	queue := `{"operations":[
-		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Dairy"},{"name":"salt"}]},
+		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Aldi","buy_on":"2026-12-19"},{"name":"salt"},{"name":"tape","category":"Tankstelle"}]},
 		{"id":"op-000002","type":"check","names":["salt","bread"]},
 		{"id":"op-000003","type":"add","items":[{"name":"milk"}]}]}`
-	code, out := do(t, h, "POST", "/api/v1/sync", queue)
+	code, out := do(t, h, "POST", "/api/v1/sync?language=en", queue)
 	if code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
-	results := out["results"].([]any)
+	results := arr(out["results"])
 	if len(results) != 3 {
 		t.Fatalf("results %v", results)
 	}
-	first := results[0].(map[string]any)
-	if first["status"] != "applied" || first["changed"] != true || len(first["added"].([]any)) != 2 {
+	first := at(results, 0)
+	added := arr(first["added"])
+	if first["status"] != "applied" || first["changed"] != true || len(added) != 3 {
 		t.Errorf("first %v", first)
 	}
-	matched := results[1].(map[string]any)["matched"].([]any)
-	if matched[0].(map[string]any)["outcome"] != "checked" || matched[1].(map[string]any)["outcome"] != "not_found" {
+	milk := obj(at(added, 0)["item"])
+	if milk["category"] != "Supermarkt" || milk["category_id"] != float64(1) || milk["buy_on"] != "2026-12-19" || milk["quantity"] != "1 l" {
+		t.Errorf("milk %v", milk)
+	}
+	if at(added, 2)["unknown_category"] != "Tankstelle" || obj(at(added, 2)["item"])["category_id"] != nil {
+		t.Errorf("tape %v", at(added, 2))
+	}
+	matched := arr(at(results, 1)["matched"])
+	if at(matched, 0)["outcome"] != "checked" || at(matched, 1)["outcome"] != "not_found" {
 		t.Errorf("matched %v", matched)
 	}
-	if results[2].(map[string]any)["added"].([]any)[0].(map[string]any)["outcome"] != "already_listed" {
+	if at(arr(at(results, 2)["added"]), 0)["outcome"] != "already_listed" {
 		t.Errorf("third %v", results[2])
 	}
-	l := out["list"].(map[string]any)
-	if len(l["open"].([]any)) != 1 || len(l["bought"].([]any)) != 1 {
+	l := obj(out["list"])
+	if l["language"] != "en" || l["today"] != "2026-12-17" || len(arr(l["open"])) != 2 || len(arr(l["bought"])) != 1 {
 		t.Errorf("list %v", l)
+	}
+	if g := at(l["open"], 0); g["category"] != "supermarket" || g["category_id"] != float64(1) {
+		t.Errorf("group %v", g)
+	}
+	if g := at(l["open"], 1); g["category"] != "no category yet" || g["category_id"] != nil {
+		t.Errorf("group without category %v", g)
 	}
 
 	// The same queue again, as after a lost answer: every operation is a duplicate.
 	_, again := do(t, h, "POST", "/api/v1/sync", queue)
-	for _, r := range again["results"].([]any) {
-		if r.(map[string]any)["status"] != "duplicate" {
+	for _, r := range arr(again["results"]) {
+		if obj(r)["status"] != "duplicate" {
 			t.Errorf("replay %v", r)
 		}
 	}
 
-	code, listed := do(t, h, "GET", "/api/v1/list?include_bought=true&category=dairy", "")
-	if code != 200 || len(listed["open"].([]any)) != 1 || len(listed["bought"].([]any)) != 1 {
+	code, listed := do(t, h, "GET", "/api/v1/list?include_bought=true&category=Rewe&on_or_before=2026-12-19", "")
+	if code != 200 || listed["language"] != "de" || at(listed["open"], 0)["category"] != "Supermarkt" || len(arr(listed["bought"])) != 0 {
 		t.Errorf("list %d %v", code, listed)
 	}
-	code, listed = do(t, h, "GET", "/api/v1/list?category=drinks", "")
-	if code != 200 || len(listed["open"].([]any)) != 0 || listed["bought"] != nil {
-		t.Errorf("other category %d %v", code, listed)
+	code, listed = do(t, h, "GET", "/api/v1/list?on_or_before=2026-12-18", "")
+	if code != 200 || len(arr(listed["open"])) != 1 || at(listed["open"], 0)["category"] != "ohne Kategorie" {
+		t.Errorf("due by the 18th %d %v", code, listed)
 	}
 	if code, _ := do(t, h, "GET", "/healthz", ""); code != 200 {
 		t.Errorf("healthz %d", code)
 	}
 }
 
+func TestCategories(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	code, out := do(t, h, "GET", "/api/v1/categories?language=en", "")
+	cats := arr(out["categories"])
+	if code != 200 || len(cats) != 5 || at(cats, 2)["name"] != "furniture store" || at(cats, 2)["id"] != float64(3) || arr(at(cats, 2)["aliases"])[0] != "Ikea" {
+		t.Fatalf("%d %v", code, out)
+	}
+	_, out = do(t, h, "GET", "/api/v1/categories", "")
+	if at(out["categories"], 0)["name"] != "Supermarkt" || at(out["categories"], 0)["language"] != "de" {
+		t.Errorf("default language: %v", out)
+	}
+	if code, out := do(t, h, "GET", "/api/v1/categories?language=german", ""); code != 400 || out["error"] == nil {
+		t.Errorf("bad language: %d %v", code, out)
+	}
+}
+
 func TestRejectedOperationDoesNotStopTheQueue(t *testing.T) {
-	m := &memList{}
-	code, out := do(t, newHandler(m), "POST", "/api/v1/sync", `{"operations":[
+	code, out := do(t, newHandler(shoppingtest.Seeded()), "POST", "/api/v1/sync", `{"operations":[
 		{"id":"op-000001","type":"check","names":[]},
-		{"id":"op-000002","type":"add","items":[{"name":"milk"}]}]}`)
+		{"id":"op-000002","type":"clear","category":"Tankstelle"},
+		{"id":"op-000003","type":"add","items":[{"name":"milk"}]}]}`)
 	if code != 200 {
 		t.Fatal(code, out)
 	}
-	r := out["results"].([]any)
-	if r[0].(map[string]any)["status"] != "rejected" || r[0].(map[string]any)["error"] == nil || r[1].(map[string]any)["status"] != "applied" {
+	r := arr(out["results"])
+	if at(r, 0)["status"] != "rejected" || at(r, 0)["error"] == nil || at(r, 1)["status"] != "rejected" || at(r, 2)["status"] != "applied" {
 		t.Errorf("results %v", r)
 	}
 }
 
 func TestBadRequests(t *testing.T) {
-	h := newHandler(&memList{})
+	h := newHandler(shoppingtest.Seeded())
 	for name, body := range map[string]string{
 		"not json":     `{`,
 		"no body":      ``,
 		"unknown type": `{"operations":[{"id":"op-000001","type":"buy"}]}`,
 		"bad id":       `{"operations":[{"id":"x","type":"clear"}]}`,
-		"bad name":     `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk (1 l)"}]}]}`,
+		"empty name":   `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"  "}]}]}`,
+		"bad date":     `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk","buy_on":"19.12.2026"}]}]}`,
+		"bad category": `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk","category":"0"}]}]}`,
 		"no operation": `{"operations":[]}`,
-		"checkbox":     `{"operations":[{"id":"op-000001","type":"check","names":["[ ] x"]}]}`,
 	} {
 		code, out := do(t, h, "POST", "/api/v1/sync", body)
 		if code != 400 || out["error"] == nil {
 			t.Errorf("%s: %d %v", name, code, out)
 		}
 	}
-	if code, out := do(t, h, "GET", "/api/v1/list?category=%23x", ""); code != 400 || out["error"] == nil {
-		t.Errorf("bad category: %d %v", code, out)
+	if code, out := do(t, h, "POST", "/api/v1/sync?language=x", `{"operations":[{"id":"op-000001","type":"clear"}]}`); code != 400 {
+		t.Errorf("bad language: %d %v", code, out)
+	}
+	for _, target := range []string{"/api/v1/list?category=Tankstelle", "/api/v1/list?on_or_before=soon", "/api/v1/list?language=%23", "/api/v1/list?category=0"} {
+		if code, out := do(t, h, "GET", target, ""); code != 400 || out["error"] == nil {
+			t.Errorf("%s: %d %v", target, code, out)
+		}
 	}
 	if code, _ := do(t, h, "POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"clear"}],"pad":"`+strings.Repeat("x", maxBody)+`"}`); code != 400 {
 		t.Errorf("too large body: %d", code)
@@ -165,13 +182,15 @@ func TestBadRequests(t *testing.T) {
 
 // What the caller can't act on is logged and hidden.
 func TestStorageErrorsAreHidden(t *testing.T) {
-	h := newHandler(&memList{err: errors.New("disk /secret/path is full")})
+	h := newHandler(failing{})
 	for _, c := range []struct{ method, target, body string }{
 		{"GET", "/api/v1/list", ""},
+		{"GET", "/api/v1/categories", ""},
 		{"POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"clear"}]}`},
 	} {
 		code, out := do(t, h, c.method, c.target, c.body)
-		if code != 500 || strings.Contains(out["error"].(string), "secret") || !strings.Contains(out["error"].(string), "try again later") {
+		msg, _ := out["error"].(string)
+		if code != 500 || strings.Contains(msg, "secret") || !strings.Contains(msg, "try again later") {
 			t.Errorf("%s: %d %v", c.target, code, out)
 		}
 	}

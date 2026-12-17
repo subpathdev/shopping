@@ -13,6 +13,7 @@ import (
 	"net/http"
 
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for AddedItemOutcome.
@@ -110,13 +111,31 @@ func (e OperationType) Valid() bool {
 
 // AddedItem defines model for AddedItem.
 type AddedItem struct {
-	Item             Item             `json:"item"`
-	Outcome          AddedItemOutcome `json:"outcome"`
-	PreviousQuantity *string          `json:"previous_quantity,omitempty"`
+	Before  *ListedItem      `json:"before,omitempty"`
+	Item    ListedItem       `json:"item"`
+	Outcome AddedItemOutcome `json:"outcome"`
+
+	// UnknownCategory The category that was named and does not exist.
+	UnknownCategory *string `json:"unknown_category,omitempty"`
 }
 
 // AddedItemOutcome defines model for AddedItem.Outcome.
 type AddedItemOutcome string
+
+// Category defines model for Category.
+type Category struct {
+	Aliases *[]string `json:"aliases,omitempty"`
+	Id      int64     `json:"id"`
+
+	// Language The language name and aliases are in.
+	Language string `json:"language"`
+	Name     string `json:"name"`
+}
+
+// CategoryList defines model for CategoryList.
+type CategoryList struct {
+	Categories []Category `json:"categories"`
+}
 
 // Error defines model for Error.
 type Error struct {
@@ -125,16 +144,25 @@ type Error struct {
 
 // Group defines model for Group.
 type Group struct {
-	Category string       `json:"category"`
-	Items    []ListedItem `json:"items"`
+	// Category Display name
+	Category string `json:"category"`
+
+	// CategoryId Absent for the items without a category.
+	CategoryId *int64 `json:"category_id,omitempty"`
+
+	// Items By buy-on date, the undated last.
+	Items []ListedItem `json:"items"`
 }
 
-// Item defines model for Item.
+// Item An item to add.
 type Item struct {
-	// Category Default Other.
+	// BuyOn The day to buy it
+	BuyOn *string `json:"buy_on,omitempty"`
+
+	// Category A name or alias in any language
 	Category *string `json:"category,omitempty"`
 
-	// Name One line, no ( ) [ ].
+	// Name One line
 	Name string `json:"name"`
 
 	// Quantity Free text such as 2 or 1 kg.
@@ -143,14 +171,30 @@ type Item struct {
 
 // List defines model for List.
 type List struct {
-	// Bought Only with include_bought, and always in a sync answer. Bought items have no category.
+	// Bought Only with include_bought, and always in a sync answer.
 	Bought *[]ListedItem `json:"bought,omitempty"`
-	Open   []Group       `json:"open"`
+
+	// Language The language of the category names.
+	Language string `json:"language"`
+
+	// Open In the order of the categories; the items without one last.
+	Open  []Group            `json:"open"`
+	Today openapi_types.Date `json:"today"`
 }
 
 // ListedItem defines model for ListedItem.
 type ListedItem struct {
-	Name     string  `json:"name"`
+	BuyOn *openapi_types.Date `json:"buy_on,omitempty"`
+
+	// Category Display name in the language of the call.
+	Category *string `json:"category,omitempty"`
+
+	// CategoryId Absent if the item has no category yet.
+	CategoryId *int64 `json:"category_id,omitempty"`
+	Name       string `json:"name"`
+
+	// Overdue An open item whose date is before today.
+	Overdue  *bool   `json:"overdue,omitempty"`
 	Quantity *string `json:"quantity,omitempty"`
 }
 
@@ -167,6 +211,9 @@ type MatchedNameOutcome string
 
 // Operation defines model for Operation.
 type Operation struct {
+	// Category For clear, only the bought items of this category; default all.
+	Category *string `json:"category,omitempty"`
+
 	// Id Chosen by the client, 8 to 64 letters, digits, - or _.
 	Id string `json:"id"`
 
@@ -211,13 +258,31 @@ type SyncResponse struct {
 	Results []OperationResult `json:"results"`
 }
 
+// GetCategoriesParams defines parameters for GetCategories.
+type GetCategoriesParams struct {
+	// Language Language of the names, such as de or en. Default is the service's.
+	Language *string `form:"language,omitempty" json:"language,omitempty"`
+}
+
 // GetListParams defines parameters for GetList.
 type GetListParams struct {
-	// Category Only this category, ignoring case.
+	// Category Only this category, as a name or alias in any language, or the ID.
 	Category *string `form:"category,omitempty" json:"category,omitempty"`
+
+	// OnOrBefore Only items due up to this day (YYYY-MM-DD), plus the undated ones.
+	OnOrBefore *string `form:"on_or_before,omitempty" json:"on_or_before,omitempty"`
+
+	// Language Language of the category names, such as de or en. Default is the service's.
+	Language *string `form:"language,omitempty" json:"language,omitempty"`
 
 	// IncludeBought Also return the bought items.
 	IncludeBought *bool `form:"include_bought,omitempty" json:"include_bought,omitempty"`
+}
+
+// SyncParams defines parameters for Sync.
+type SyncParams struct {
+	// Language Language of the category names in the list of the answer; the results of the operations use the default.
+	Language *string `form:"language,omitempty" json:"language,omitempty"`
 }
 
 // SyncJSONRequestBody defines body for Sync for application/json ContentType.
@@ -225,12 +290,15 @@ type SyncJSONRequestBody = SyncRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// GetList The list, open items grouped by category
+	// GetCategories The known categories
+	// (GET /api/v1/categories)
+	GetCategories(w http.ResponseWriter, r *http.Request, params GetCategoriesParams)
+	// GetList The open items grouped by category, and the bought ones on request
 	// (GET /api/v1/list)
 	GetList(w http.ResponseWriter, r *http.Request, params GetListParams)
 	// Sync Apply queued operations, then return the list
 	// (POST /api/v1/sync)
-	Sync(w http.ResponseWriter, r *http.Request)
+	Sync(w http.ResponseWriter, r *http.Request, params SyncParams)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -241,6 +309,39 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetCategories operation middleware
+func (siw *ServerInterfaceWrapper) GetCategories(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCategoriesParams
+
+	// ------------- Optional query parameter "language" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "language", r.URL.Query(), &params.Language, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "language"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "language", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCategories(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetList operation middleware
 func (siw *ServerInterfaceWrapper) GetList(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +361,32 @@ func (siw *ServerInterfaceWrapper) GetList(w http.ResponseWriter, r *http.Reques
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "category"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "category", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "on_or_before" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "on_or_before", r.URL.Query(), &params.OnOrBefore, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "on_or_before"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "on_or_before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "language" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "language", r.URL.Query(), &params.Language, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "language"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "language", Err: err})
 		}
 		return
 	}
@@ -291,8 +418,27 @@ func (siw *ServerInterfaceWrapper) GetList(w http.ResponseWriter, r *http.Reques
 // Sync operation middleware
 func (siw *ServerInterfaceWrapper) Sync(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SyncParams
+
+	// ------------- Optional query parameter "language" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "language", r.URL.Query(), &params.Language, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "language"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "language", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.Sync(w, r)
+		siw.Handler.Sync(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -423,12 +569,63 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/list", wrapper.GetList)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/categories", wrapper.GetCategories)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sync", wrapper.Sync)
 
 	return m
 }
 
 type ErrorJSONResponse Error
+
+type GetCategoriesRequestObject struct {
+	Params GetCategoriesParams
+}
+
+type GetCategoriesResponseObject interface {
+	VisitGetCategoriesResponse(w http.ResponseWriter) error
+}
+
+type GetCategories200JSONResponse CategoryList
+
+func (response GetCategories200JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCategories400JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetCategories400JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCategories500JSONResponse Error
+
+func (response GetCategories500JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetListRequestObject struct {
 	Params GetListParams
@@ -481,7 +678,8 @@ func (response GetList500JSONResponse) VisitGetListResponse(w http.ResponseWrite
 }
 
 type SyncRequestObject struct {
-	Body *SyncJSONRequestBody
+	Params SyncParams
+	Body   *SyncJSONRequestBody
 }
 
 type SyncResponseObject interface {
@@ -532,7 +730,10 @@ func (response Sync500JSONResponse) VisitSyncResponse(w http.ResponseWriter) err
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
-	// GetList The list, open items grouped by category
+	// GetCategories The known categories
+	// (GET /api/v1/categories)
+	GetCategories(ctx context.Context, request GetCategoriesRequestObject) (GetCategoriesResponseObject, error)
+	// GetList The open items grouped by category, and the bought ones on request
 	// (GET /api/v1/list)
 	GetList(ctx context.Context, request GetListRequestObject) (GetListResponseObject, error)
 	// Sync Apply queued operations, then return the list
@@ -582,6 +783,32 @@ type strictHandler struct {
 	options     StrictHTTPServerOptions
 }
 
+// GetCategories operation middleware
+func (sh *strictHandler) GetCategories(w http.ResponseWriter, r *http.Request, params GetCategoriesParams) {
+	var request GetCategoriesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetCategories(ctx, request.(GetCategoriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCategories")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCategoriesResponseObject); ok {
+		if err := validResponse.VisitGetCategoriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetList operation middleware
 func (sh *strictHandler) GetList(w http.ResponseWriter, r *http.Request, params GetListParams) {
 	var request GetListRequestObject
@@ -609,8 +836,10 @@ func (sh *strictHandler) GetList(w http.ResponseWriter, r *http.Request, params 
 }
 
 // Sync operation middleware
-func (sh *strictHandler) Sync(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) Sync(w http.ResponseWriter, r *http.Request, params SyncParams) {
 	var request SyncRequestObject
+
+	request.Params = params
 
 	var body SyncJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
