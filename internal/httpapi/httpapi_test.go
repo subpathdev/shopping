@@ -1,0 +1,197 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/subpathdev/shopping/internal/shopping"
+	"github.com/subpathdev/shopping/internal/shopping/shoppingtest"
+)
+
+// failing is a store whose calls all fail.
+type failing struct{ shopping.OnceList }
+
+var errDisk = errors.New("disk /secret/path is full")
+
+func (failing) Load(context.Context) (shopping.Shop, error) { return nil, errDisk }
+func (failing) Update(context.Context, func(shopping.Shop) (shopping.Shop, error)) (shopping.Shop, error) {
+	return nil, errDisk
+}
+
+func (failing) UpdateOnce(context.Context, shopping.OpID, func(shopping.Shop) (shopping.Shop, error)) (shopping.Shop, bool, error) {
+	return nil, false, errDisk
+}
+
+func newHandler(store shopping.OnceList) http.Handler {
+	clock := shoppingtest.NewClock(time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC))
+	set := shopping.Settings{}
+	return New(shopping.NewService(store, clock, set), shopping.NewSync(store, clock, set), slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func do(t *testing.T, h http.Handler, method, target, body string) (int, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	if rec.Body.Len() > 0 && strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, target, err, rec.Body)
+		}
+	}
+	return rec.Code, out
+}
+
+func arr(v any) []any                { a, _ := v.([]any); return a }
+func obj(v any) map[string]any       { m, _ := v.(map[string]any); return m }
+func at(v any, i int) map[string]any { return obj(arr(v)[i]) }
+
+func TestSyncAndList(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	queue := `{"operations":[
+		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1 l","category":"Aldi","buy_on":"2026-12-19"},{"name":"salt"},{"name":"tape","category":"Tankstelle"}]},
+		{"id":"op-000002","type":"check","names":["salt","bread"]},
+		{"id":"op-000003","type":"add","items":[{"name":"milk"}]}]}`
+	code, out := do(t, h, "POST", "/api/v1/sync?language=en", queue)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	results := arr(out["results"])
+	if len(results) != 3 {
+		t.Fatalf("results %v", results)
+	}
+	first := at(results, 0)
+	added := arr(first["added"])
+	if first["status"] != "applied" || first["changed"] != true || len(added) != 3 {
+		t.Errorf("first %v", first)
+	}
+	milk := obj(at(added, 0)["item"])
+	if milk["category"] != "Supermarkt" || milk["category_id"] != float64(1) || milk["buy_on"] != "2026-12-19" || milk["quantity"] != "1 l" {
+		t.Errorf("milk %v", milk)
+	}
+	if at(added, 2)["unknown_category"] != "Tankstelle" || obj(at(added, 2)["item"])["category_id"] != nil {
+		t.Errorf("tape %v", at(added, 2))
+	}
+	matched := arr(at(results, 1)["matched"])
+	if at(matched, 0)["outcome"] != "checked" || at(matched, 1)["outcome"] != "not_found" {
+		t.Errorf("matched %v", matched)
+	}
+	if at(arr(at(results, 2)["added"]), 0)["outcome"] != "already_listed" {
+		t.Errorf("third %v", results[2])
+	}
+	l := obj(out["list"])
+	if l["language"] != "en" || l["today"] != "2026-12-17" || len(arr(l["open"])) != 2 || len(arr(l["bought"])) != 1 {
+		t.Errorf("list %v", l)
+	}
+	if g := at(l["open"], 0); g["category"] != "supermarket" || g["category_id"] != float64(1) {
+		t.Errorf("group %v", g)
+	}
+	if g := at(l["open"], 1); g["category"] != "no category yet" || g["category_id"] != nil {
+		t.Errorf("group without category %v", g)
+	}
+
+	// The same queue again, as after a lost answer: every operation is a duplicate.
+	_, again := do(t, h, "POST", "/api/v1/sync", queue)
+	for _, r := range arr(again["results"]) {
+		if obj(r)["status"] != "duplicate" {
+			t.Errorf("replay %v", r)
+		}
+	}
+
+	code, listed := do(t, h, "GET", "/api/v1/list?include_bought=true&category=Rewe&on_or_before=2026-12-19", "")
+	if code != 200 || listed["language"] != "de" || at(listed["open"], 0)["category"] != "Supermarkt" || len(arr(listed["bought"])) != 0 {
+		t.Errorf("list %d %v", code, listed)
+	}
+	code, listed = do(t, h, "GET", "/api/v1/list?on_or_before=2026-12-18", "")
+	if code != 200 || len(arr(listed["open"])) != 1 || at(listed["open"], 0)["category"] != "ohne Kategorie" {
+		t.Errorf("due by the 18th %d %v", code, listed)
+	}
+	if code, _ := do(t, h, "GET", "/healthz", ""); code != 200 {
+		t.Errorf("healthz %d", code)
+	}
+}
+
+func TestCategories(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	code, out := do(t, h, "GET", "/api/v1/categories?language=en", "")
+	cats := arr(out["categories"])
+	if code != 200 || len(cats) != 5 || at(cats, 2)["name"] != "furniture store" || at(cats, 2)["id"] != float64(3) || arr(at(cats, 2)["aliases"])[0] != "Ikea" {
+		t.Fatalf("%d %v", code, out)
+	}
+	_, out = do(t, h, "GET", "/api/v1/categories", "")
+	if at(out["categories"], 0)["name"] != "Supermarkt" || at(out["categories"], 0)["language"] != "de" {
+		t.Errorf("default language: %v", out)
+	}
+	if code, out := do(t, h, "GET", "/api/v1/categories?language=german", ""); code != 400 || out["error"] == nil {
+		t.Errorf("bad language: %d %v", code, out)
+	}
+}
+
+func TestRejectedOperationDoesNotStopTheQueue(t *testing.T) {
+	code, out := do(t, newHandler(shoppingtest.Seeded()), "POST", "/api/v1/sync", `{"operations":[
+		{"id":"op-000001","type":"check","names":[]},
+		{"id":"op-000002","type":"clear","category":"Tankstelle"},
+		{"id":"op-000003","type":"add","items":[{"name":"milk"}]}]}`)
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	r := arr(out["results"])
+	if at(r, 0)["status"] != "rejected" || at(r, 0)["error"] == nil || at(r, 1)["status"] != "rejected" || at(r, 2)["status"] != "applied" {
+		t.Errorf("results %v", r)
+	}
+}
+
+func TestBadRequests(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	for name, body := range map[string]string{
+		"not json":     `{`,
+		"no body":      ``,
+		"unknown type": `{"operations":[{"id":"op-000001","type":"buy"}]}`,
+		"bad id":       `{"operations":[{"id":"x","type":"clear"}]}`,
+		"empty name":   `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"  "}]}]}`,
+		"bad date":     `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk","buy_on":"19.12.2026"}]}]}`,
+		"bad category": `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk","category":"0"}]}]}`,
+		"no operation": `{"operations":[]}`,
+	} {
+		code, out := do(t, h, "POST", "/api/v1/sync", body)
+		if code != 400 || out["error"] == nil {
+			t.Errorf("%s: %d %v", name, code, out)
+		}
+	}
+	if code, out := do(t, h, "POST", "/api/v1/sync?language=x", `{"operations":[{"id":"op-000001","type":"clear"}]}`); code != 400 {
+		t.Errorf("bad language: %d %v", code, out)
+	}
+	for _, target := range []string{"/api/v1/list?category=Tankstelle", "/api/v1/list?on_or_before=soon", "/api/v1/list?language=%23", "/api/v1/list?category=0"} {
+		if code, out := do(t, h, "GET", target, ""); code != 400 || out["error"] == nil {
+			t.Errorf("%s: %d %v", target, code, out)
+		}
+	}
+	if code, _ := do(t, h, "POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"clear"}],"pad":"`+strings.Repeat("x", maxBody)+`"}`); code != 400 {
+		t.Errorf("too large body: %d", code)
+	}
+}
+
+// What the caller can't act on is logged and hidden.
+func TestStorageErrorsAreHidden(t *testing.T) {
+	h := newHandler(failing{})
+	for _, c := range []struct{ method, target, body string }{
+		{"GET", "/api/v1/list", ""},
+		{"GET", "/api/v1/categories", ""},
+		{"POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"clear"}]}`},
+	} {
+		code, out := do(t, h, c.method, c.target, c.body)
+		msg, _ := out["error"].(string)
+		if code != 500 || strings.Contains(msg, "secret") || !strings.Contains(msg, "try again later") {
+			t.Errorf("%s: %d %v", c.target, code, out)
+		}
+	}
+}
