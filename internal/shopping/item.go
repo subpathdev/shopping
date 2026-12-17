@@ -1,0 +1,106 @@
+package shopping
+
+import (
+	"fmt"
+	"time"
+)
+
+// Status says where an item is: still to buy, bought, or archived by
+// clear_bought (hidden, but kept as history).
+type Status struct{ s string }
+
+var (
+	statusOpen     = Status{"open"}
+	statusBought   = Status{"bought"}
+	statusArchived = Status{"archived"}
+)
+
+// ParseStatus reads a stored status: open, bought or archived.
+func ParseStatus(s string) (Status, error) {
+	for _, st := range []Status{statusOpen, statusBought, statusArchived} {
+		if st.s == s {
+			return st, nil
+		}
+	}
+	return Status{}, fmt.Errorf("%w: unknown item status %q", ErrInvalid, s)
+}
+
+func (s Status) String() string { return s.s }
+
+// IsZero reports whether s is no status.
+func (s Status) IsZero() bool { return s.s == "" }
+
+// ItemRecord is the stored form of an item, which adapters pass to
+// RestoreItem. It is a plain carrier: RestoreItem checks it.
+type ItemRecord struct {
+	ID         ItemID
+	Name       Name
+	Quantity   Quantity
+	Category   CategoryID // zero: no category yet
+	BuyOn      Date       // zero: whenever
+	Status     Status
+	AddedAt    time.Time
+	BoughtAt   time.Time
+	ArchivedAt time.Time
+}
+
+// Item is one thing to buy. It is immutable; the use cases work out new items.
+type Item interface {
+	// ID is zero for an item that is not stored yet.
+	ID() ItemID
+	Name() Name
+	Quantity() Quantity
+	// Category is zero for "no category yet".
+	Category() CategoryID
+	// BuyOn is zero for "whenever".
+	BuyOn() Date
+	Status() Status
+	IsOpen() bool
+	IsBought() bool
+	AddedAt() time.Time
+	BoughtAt() time.Time
+	ArchivedAt() time.Time
+}
+
+type item struct{ rec ItemRecord }
+
+// RestoreItem is for adapters that read a stored item.
+func RestoreItem(r ItemRecord) (Item, error) {
+	switch {
+	case r.Name.IsZero():
+		return nil, fmt.Errorf("%w: an item without a name", ErrInvalid)
+	case r.Status.IsZero():
+		return nil, fmt.Errorf("%w: item %q has no status", ErrInvalid, r.Name)
+	case r.AddedAt.IsZero():
+		return nil, fmt.Errorf("%w: item %q has no added time", ErrInvalid, r.Name)
+	}
+	return item{rec: r}, nil
+}
+
+func (i item) ID() ItemID           { return i.rec.ID }
+func (i item) Name() Name           { return i.rec.Name }
+func (i item) Quantity() Quantity   { return i.rec.Quantity }
+func (i item) Category() CategoryID { return i.rec.Category }
+func (i item) BuyOn() Date          { return i.rec.BuyOn }
+func (i item) Status() Status       { return i.rec.Status }
+func (i item) IsOpen() bool         { return i.rec.Status == statusOpen }
+func (i item) IsBought() bool       { return i.rec.Status == statusBought }
+func (i item) AddedAt() time.Time   { return i.rec.AddedAt }
+func (i item) BoughtAt() time.Time  { return i.rec.BoughtAt }
+func (i item) ArchivedAt() time.Time {
+	return i.rec.ArchivedAt
+}
+
+// asItem returns i as the implementation the rules work on.
+func asItem(i Item) item {
+	if v, ok := i.(item); ok {
+		return v
+	}
+	return item{rec: ItemRecord{
+		ID: i.ID(), Name: i.Name(), Quantity: i.Quantity(), Category: i.Category(), BuyOn: i.BuyOn(),
+		Status: i.Status(), AddedAt: i.AddedAt(), BoughtAt: i.BoughtAt(), ArchivedAt: i.ArchivedAt(),
+	}}
+}
+
+// stamp makes a time comparable and storable: UTC, whole seconds.
+func stamp(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }
