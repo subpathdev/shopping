@@ -112,6 +112,7 @@ func newItem(w gen.Item) (shopping.NewItem, error) {
 	if it.Category, err = shopping.ParseCategoryRef(deref(w.Category)); err != nil {
 		return it, err
 	}
+	it.Private = deref(w.Private)
 	it.BuyOn, err = optionalDate(deref(w.BuyOn))
 	return it, err
 }
@@ -132,6 +133,11 @@ func wireItem(v shopping.ItemView) gen.ListedItem {
 	}
 	if v.Overdue {
 		out.Overdue = &v.Overdue
+	}
+	out.AddedBy, out.BoughtBy = optional(v.AddedBy), optional(v.BoughtBy)
+	if it.Private() {
+		private := true
+		out.Private = &private
 	}
 	return out
 }

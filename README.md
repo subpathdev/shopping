@@ -60,6 +60,37 @@ names per language) and ADR-0028 (HTTP API and offline-first PWA).
 - **`clear_bought`** archives (hides) bought items, optionally of one category;
   the history stays in the database.
 
+## Households and members (ADR-0029)
+
+A **household** owns the items and categories; accounts are **members** of
+exactly one household (roles `owner` and `member`). Every use case and every
+query is scoped to the household (and, for private items, the member) of the
+**caller** that the transport puts into the request context after login or
+token check; a call without one is refused (`not signed in`). Several households
+live side by side and never see each other.
+
+- **Language:** each member has an own language; the household has a default
+  (`de`). A call's `language` wins, then the member's, then the household's.
+- **`added_by` / `bought_by`** are recorded per item and shown by name.
+- **Private items:** an item added with `private` is visible and changeable only
+  by the member who added it (lists, counts, MCP, matching by name); only the
+  adder can change the flag (`not_yours` otherwise). A private and a public open
+  item of one name may exist side by side. Removing a member deletes the private
+  items only that member could see.
+- **Invites:** a member makes an invite link (single use, 7 days, only the
+  SHA-256 of the code is stored). An owner can also make a *household* invite,
+  which gives the account a household of its own (seeded with the five default
+  categories). The first account to sign in on a migrated or fresh database
+  becomes the owner of household 1 ("Zuhause", default language `de`), which holds
+  everything that existed before ADR-0029. An owner can remove members (not the
+  last owner) and delete the household.
+- **Archive retention:** archived items (`clear_bought`) are deleted for good 30
+  days after they were archived, by a job in the service (at start, then hourly);
+  the count goes into a log line. Open and bought items are never touched.
+- Until PR "login" (this branch), `AUTH_MODE=dev` makes every call a fixed
+  account (`DEV_SUBJECT`, `DEV_NAME`). It is for local development only and the
+  service refuses to start without an `AUTH_MODE`.
+
 ## Storage (ADR-0027, ADR-0007)
 
 One SQLite file, `$DATA_DIR/shopping.db`. Migrations are versioned in
@@ -78,6 +109,16 @@ refused. The seed is data, not code: names are changed by voice
 - `category` (integer, AUTOINCREMENT, never reused) and `category_name`
   (language tag, position, display flag, name; a name is unique per language).
 - `applied_ops`: the last 10 000 operation IDs of clients (ADR-0028).
+- Migration 2 (ADR-0029) adds `household`, `member` and `invite`, and
+  `household_id` to `category`, `category_name` and `items` (plus `added_by`,
+  `bought_by`, `private` on items). Everything that existed moves into
+  household 1. Columns are added in place, so no id changes and the AUTOINCREMENT
+  counters keep their values (ids are never reused). Triggers keep an item and its
+  category in one household; the unique indexes (open item name, category name)
+  are per household. A test builds a version-1 database, migrates it and checks
+  items, history, ids and the first login claiming household 1. It is not yet
+  run on a copy of the real file (that lives only on the cluster, see
+  the deployment notes).
 
 **Backup and loss (ADR-0007):** `Backup` writes a consistent snapshot with
 `VACUUM INTO`; opening the copy as the database is the restore (tested). The
@@ -89,8 +130,9 @@ the history, which is accepted as low impact.
 
 | Path | Contents |
 | :--- | :--- |
-| `internal/shopping` | Domain: values (`Name`, `Quantity`, `Label`, `Language`, `Date`, `CategoryID`, `CategoryRef`, `OpID`), entities (`Item`, `Category`, `Shop`), the `Service` and `Sync` use cases and the `ShoppingList` / `OnceList` ports |
-| `internal/sqlite` | Adapter: the `OnceList` port on a SQLite file with the tables `items`, `category`, `category_name`, `applied_ops`; migrations in `migrate.go`; `Backup` writes a consistent copy (`VACUUM INTO`), which opened as the database is the restore |
+| `internal/shopping` | Domain: values (`Name`, `Quantity`, `Label`, `Language`, `Date`, `CategoryID`, `CategoryRef`, `OpID`), entities (`Item`, `Category`, `Shop`), the `Service`, `Sync`, `Accounts` and `Retention` use cases (`Household`, `Member`, `Caller`, invites) and the `ShoppingList` / `OnceList` / `Directory` / `Archive` ports |
+| `internal/auth` | Transport side of identity: puts the `Caller` into the request context (dev mode; login and MCP token follow) |
+| `internal/sqlite` | Adapter: the `OnceList`, `Directory` and `Archive` ports on a SQLite file with the tables `items`, `category`, `category_name`, `household`, `member`, `invite`, `applied_ops`; migrations in `migrate.go`; `Backup` writes a consistent copy (`VACUUM INTO`), which opened as the database is the restore |
 | `internal/httpapi` | Transport: the HTTP API of `api/openapi.yaml` on the use cases (`Service`, `Sync`); `gen/` is generated by oapi-codegen and never edited |
 | `internal/mcpserver` | Transport: the MCP endpoint with the eight tools on `shopping.Service`; `api/mcp-tools.json` is the `tools/list` snapshot (`go test ./cmd/shopping -update`) |
 | `internal/webapp` | The web app (PWA), embedded and served at `/` on the API port: `static/` holds the files (no build step), `state.js` the pure list and queue logic, `state.test.js` its tests |
@@ -134,7 +176,9 @@ write must be `application/json` and must not come from another origin
 | `SHOPPING_ADDR` | `:8080` | Where the HTTP API listens |
 | `SHOPPING_MCP_ADDR` | `:8081` | Where the MCP endpoint (`/mcp`) listens; must differ |
 | `DATA_DIR` | `data` | The database is `$DATA_DIR/shopping.db` |
-| `DEFAULT_LANGUAGE` | `de` | Language of category names when a call passes none |
+| `AUTH_MODE` | required | `dev`: every call is made as one fixed account (local development only) |
+| `DEV_SUBJECT`, `DEV_NAME` | `dev`, `Dev` | The account of `AUTH_MODE=dev` |
+| `DEFAULT_LANGUAGE` | `de` | Language of category names when a call passes none (a household's own default is `de`) |
 | `TIMEZONE` | `Europe/Berlin` | Decides what "today" is, for overdue dates |
 
 After changing the spec, run `go generate ./...`; CI fails if the generated

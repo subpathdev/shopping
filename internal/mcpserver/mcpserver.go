@@ -18,6 +18,7 @@ const (
 	instructions = "The user's shopping list. Use these tools, not tasks or notes, for things to buy. " +
 		"Each item has a name, a quantity, a shop category (supermarket, drugstore, furniture store …; never a specific shop) and a buy-on date. " +
 		"add_items, list_items, list_categories, save_category, check_items (cross off), update_items (also bought=false to undo a tick), remove_items and clear_bought (after a trip). " +
+		"The list belongs to the caller's household: everybody in it sees the same items, except the ones added with private=true. " +
 		"Pass several items or names in one call, and pass the language of the conversation as language to list_items and list_categories. " +
 		"Read the result: ambiguous and not_found names were not changed, so ask the user which item they meant; unknown_category means the category does not exist, so offer the known ones or create it with save_category."
 	maxBody        = 1 << 20
@@ -71,7 +72,7 @@ func (s *Server) MCP() *mcp.Server {
 		Description: "Tick items off the shopping list as bought, several names in one call. A name matches an open item by its exact name (ignoring case) or as part of exactly one item name. " +
 			"A name that fits several items or none is reported (ambiguous with its candidates, or not_found) and changes nothing; the other names still apply."}, s.checkItems)
 	mcp.AddTool(srv, &mcp.Tool{Name: "update_items", InputSchema: batchSchema[updateItemsArgs]("names"), Annotations: edits.annotations(),
-		Description: "Change the category, buy_on date or quantity of open items, or put bought items back on the list with bought=false (undo a tick), several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. " +
+		Description: "Change the category, buy_on date, quantity or private flag of open items, or put bought items back on the list with bought=false (undo a tick), several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. " +
 			"Leave a field out to keep it; an empty string clears category or buy_on. An unknown category changes nothing for that item and is reported."}, s.updateItems)
 	mcp.AddTool(srv, &mcp.Tool{Name: "remove_items", InputSchema: batchSchema[namesArgs]("names"), Annotations: replaces.annotations(),
 		Description: "Delete items from the shopping list, open or bought, several names in one call; the names match as in check_items. " +
@@ -117,7 +118,7 @@ func schemaFor[T any]() *jsonschema.Schema {
 // toolError logs a failed call and returns the error the caller gets: its own
 // mistakes as they are, anything else hidden.
 func (s *Server) toolError(tool string, err error) error {
-	for _, known := range []error{shopping.ErrInvalid, shopping.ErrTooLarge, shopping.ErrConflict} {
+	for _, known := range []error{shopping.ErrInvalid, shopping.ErrTooLarge, shopping.ErrConflict, shopping.ErrNoMember, shopping.ErrUnauthenticated, shopping.ErrForbidden, shopping.ErrNotFound} {
 		if errors.Is(err, known) {
 			s.log.Info("tool call rejected", "tool", tool, "reason", known.Error())
 			return err

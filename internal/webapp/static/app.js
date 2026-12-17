@@ -19,7 +19,7 @@ const TEXT = {
     boughtOne: (n) => `${n} gekauft`, removedOne: (n) => `${n} entfernt`, undo: 'Rückgängig',
     dropped: (e) => `Änderung vom Server abgelehnt: ${e}`, refused: (n) => (n > 1 ? `${n} Änderungen abgelehnt.` : 'Eine Änderung abgelehnt.'),
     unknownCat: (c) => `Unbekannte Kategorie: ${c}. Der Artikel hat keine.`, back: (n) => `Zurück auf die Liste: ${n}`, remove: (n) => `Entfernen: ${n}`, tick: (n) => `Gekauft: ${n}`,
-    enterName: 'Name eingeben.', nameLong: 'Der Name ist zu lang.', qtyLong: 'Die Menge ist zu lang.', badDate: 'Das Datum muss JJJJ-MM-TT sein.',
+    private: 'Nur für mich', privateMark: 'Nur für dich sichtbar', enterName: 'Name eingeben.', nameLong: 'Der Name ist zu lang.', qtyLong: 'Die Menge ist zu lang.', badDate: 'Das Datum muss JJJJ-MM-TT sein.',
   },
   en: {
     title: 'Shopping', all: 'All', none: 'None', today: 'Today', tomorrow: 'Tomorrow', date: 'Date', until: 'until',
@@ -29,7 +29,7 @@ const TEXT = {
     boughtOne: (n) => `${n} bought`, removedOne: (n) => `${n} removed`, undo: 'Undo',
     dropped: (e) => `Dropped a change the server refused: ${e}`, refused: (n) => `${n} change${n > 1 ? 's were' : ' was'} refused by the server.`,
     unknownCat: (c) => `Unknown category: ${c}. The item has none.`, back: (n) => `Put back on the list: ${n}`, remove: (n) => `Remove ${n}`, tick: (n) => `Bought: ${n}`,
-    enterName: 'Enter a name.', nameLong: 'The name is too long.', qtyLong: 'The quantity is too long.', badDate: 'The date must be YYYY-MM-DD.',
+    private: 'Only for me', privateMark: 'Only you can see this', enterName: 'Enter a name.', nameLong: 'The name is too long.', qtyLong: 'The quantity is too long.', badDate: 'The date must be YYYY-MM-DD.',
   },
 }[LANG];
 
@@ -180,6 +180,7 @@ function openRow(it) {
   tick.setAttribute('aria-label', TEXT.tick(it.name));
   tick.append(el('span', 'box'), el('span', 'name', it.name));
   const meta = el('span', 'meta');
+  if (it.private) meta.append(Object.assign(el('span', 'lock', '🔒'), { title: TEXT.privateMark }));
   if (it.quantity) meta.append(el('span', 'qty', it.quantity));
   if (it.buyOn) meta.append(el('span', it.overdue ? 'date overdue' : 'date', showDate(it.buyOn)));
   if (meta.childNodes.length > 0) tick.append(meta);
@@ -194,7 +195,7 @@ function openRow(it) {
     push('remove', { names: [it.name] });
     toast(TEXT.removedOne(it.name), {
       label: TEXT.undo,
-      run: () => push('add', { items: [{ name: it.name, quantity: it.quantity, category: it.categoryId === null ? '' : String(it.categoryId), buy_on: it.buyOn }] }),
+      run: () => push('add', { items: [{ name: it.name, quantity: it.quantity, category: it.categoryId === null ? '' : String(it.categoryId), buy_on: it.buyOn, private: it.private }] }),
     });
   });
   li.append(tick, del);
@@ -356,10 +357,11 @@ $('add').addEventListener('submit', (e) => {
     return;
   }
   const category = f.category.value || (/^\d+$/.test(tab) && $('more').hidden ? tab : '');
-  push('add', { items: [{ name: f.name.value, quantity: f.quantity.value, category, buy_on: f.buy_on.value }] });
+  push('add', { items: [{ name: f.name.value, quantity: f.quantity.value, category, buy_on: f.buy_on.value, private: f.private.checked }] });
   f.name.value = '';
   f.quantity.value = '';
   f.buy_on.value = '';
+  f.private.checked = false;
   f.name.focus();
 });
 $('clear').addEventListener('click', () => push('clear', /^\d+$/.test(tab) ? { category: tab } : {}));
@@ -372,6 +374,7 @@ if ('serviceWorker' in navigator) {
 }
 
 document.documentElement.lang = LANG;
+$('private-text').textContent = TEXT.private;
 $('title').textContent = TEXT.title;
 if (LANG === 'en') {
   $('name').placeholder = 'Add an item';

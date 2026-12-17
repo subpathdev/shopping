@@ -168,6 +168,9 @@ type Item struct {
 	// Name One line
 	Name string `json:"name"`
 
+	// Private Only the caller sees the item (a surprise gift). Default false.
+	Private *bool `json:"private,omitempty"`
+
 	// Quantity Free text such as 2 or 1 kg.
 	Quantity *string `json:"quantity,omitempty"`
 }
@@ -187,7 +190,12 @@ type List struct {
 
 // ListedItem defines model for ListedItem.
 type ListedItem struct {
-	BuyOn *openapi_types.Date `json:"buy_on,omitempty"`
+	// AddedBy Display name of the member who added it
+	AddedBy *string `json:"added_by,omitempty"`
+
+	// BoughtBy Display name of the member who ticked it
+	BoughtBy *string             `json:"bought_by,omitempty"`
+	BuyOn    *openapi_types.Date `json:"buy_on,omitempty"`
 
 	// Category Display name in the language of the call.
 	Category *string `json:"category,omitempty"`
@@ -197,7 +205,10 @@ type ListedItem struct {
 	Name       string `json:"name"`
 
 	// Overdue An open item whose date is before today.
-	Overdue  *bool   `json:"overdue,omitempty"`
+	Overdue *bool `json:"overdue,omitempty"`
+
+	// Private Only the caller sees the item.
+	Private  *bool   `json:"private,omitempty"`
 	Quantity *string `json:"quantity,omitempty"`
 }
 
@@ -616,6 +627,34 @@ func (response GetCategories400JSONResponse) VisitGetCategoriesResponse(w http.R
 	return err
 }
 
+type GetCategories401JSONResponse Error
+
+func (response GetCategories401JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCategories403JSONResponse Error
+
+func (response GetCategories403JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCategories500JSONResponse Error
 
 func (response GetCategories500JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
@@ -662,6 +701,34 @@ func (response GetList400JSONResponse) VisitGetListResponse(w http.ResponseWrite
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetList401JSONResponse Error
+
+func (response GetList401JSONResponse) VisitGetListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetList403JSONResponse Error
+
+func (response GetList403JSONResponse) VisitGetListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -713,6 +780,34 @@ func (response Sync400JSONResponse) VisitSyncResponse(w http.ResponseWriter) err
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Sync401JSONResponse Error
+
+func (response Sync401JSONResponse) VisitSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Sync403JSONResponse Error
+
+func (response Sync403JSONResponse) VisitSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }

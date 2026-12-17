@@ -63,6 +63,10 @@ type NewItem struct {
 	Quantity Quantity
 	Category CategoryRef
 	BuyOn    Date
+	// Private makes the item visible to the caller only. It is applied when
+	// the item is new; for an open item of the same kind (private or not) the
+	// usual rules for duplicates hold.
+	Private bool
 }
 
 // NewItems is the input of Add.
@@ -85,6 +89,9 @@ type ItemChanges struct {
 	Category *CategoryRef
 	BuyOn    *Date
 	Quantity *Quantity
+	// Private changes the flag of items the caller added; for any other item
+	// it is refused.
+	Private *bool
 	// Bought false puts bought items back on the list ("reopens" them, the
 	// last one bought of a name); true marks open items as bought. Nil leaves
 	// the status alone and works on the open items.
@@ -115,17 +122,19 @@ type SaveCategory struct {
 type Outcome struct{ s string }
 
 var (
-	outcomeAdded           = Outcome{"added"}
-	outcomeAlreadyListed   = Outcome{"already_listed"}
-	outcomeUpdated         = Outcome{"updated"}
-	outcomeUnchanged       = Outcome{"unchanged"}
-	outcomeChecked         = Outcome{"checked"}
-	outcomeReopened        = Outcome{"reopened"}
-	outcomeAlreadyOpen     = Outcome{"already_open"}
-	outcomeAlreadyBought   = Outcome{"already_bought"}
-	outcomeRemoved         = Outcome{"removed"}
-	outcomeNotFound        = Outcome{"not_found"}
-	outcomeAmbiguous       = Outcome{"ambiguous"}
+	outcomeAdded         = Outcome{"added"}
+	outcomeAlreadyListed = Outcome{"already_listed"}
+	outcomeUpdated       = Outcome{"updated"}
+	outcomeUnchanged     = Outcome{"unchanged"}
+	outcomeChecked       = Outcome{"checked"}
+	outcomeReopened      = Outcome{"reopened"}
+	outcomeAlreadyOpen   = Outcome{"already_open"}
+	outcomeAlreadyBought = Outcome{"already_bought"}
+	outcomeRemoved       = Outcome{"removed"}
+	outcomeNotFound      = Outcome{"not_found"}
+	outcomeAmbiguous     = Outcome{"ambiguous"}
+	// outcomeNotYours: only the member who added an item may make it private.
+	outcomeNotYours        = Outcome{"not_yours"}
 	outcomeUnknownCategory = Outcome{"unknown_category"}
 	outcomeCreated         = Outcome{"created"}
 	outcomeExtended        = Outcome{"extended"}
@@ -141,6 +150,10 @@ type ItemView struct {
 	Category string
 	// Overdue is set for an open item whose buy-on date is before today.
 	Overdue bool
+	// AddedBy and BoughtBy are the display names of the members, empty if
+	// unknown (the item is from before there were members).
+	AddedBy  string
+	BoughtBy string
 }
 
 // CategoryView is a category as a person sees it, in one language.
@@ -220,7 +233,12 @@ type SavedCategory struct {
 }
 
 type service struct {
-	store ShoppingList
+	// caller, lang and fallback are set per call by scoped.
+	caller Caller
+	// fallback is the household's default language, where a name has none in
+	// the language asked for.
+	fallback Language
+	store    ShoppingList
 	// once and id make the changes of this value apply only once; used by
 	// Sync, which makes a service per operation.
 	once  OnceList
@@ -245,6 +263,25 @@ func newService(store ShoppingList, clock Clock, set Settings) *service {
 	}
 	return s
 }
+
+// scoped returns the service for the caller of ctx: its language settings
+// are the member's and its household's. A call without a caller is refused.
+func (s *service) scoped(ctx context.Context) (*service, error) {
+	c, err := RequireCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cp := *s
+	cp.caller = c
+	cp.fallback = c.Household().DefaultLanguage()
+	cp.lang = cp.fallback
+	if l := c.Member().Language(); !l.IsZero() {
+		cp.lang = l
+	}
+	return &cp, nil
+}
+
+func (s *service) me() MemberID { return s.caller.Member().ID() }
 
 func (s *service) today() Date { return DateOf(s.clock.Now().In(s.loc)) }
 
@@ -295,9 +332,10 @@ func checkBatch(what string, n int) error {
 func (s *service) view(sh shop, lang Language, today Date, it item) ItemView {
 	v := ItemView{Item: it, Overdue: it.IsOpen() && it.rec.BuyOn.Before(today)}
 	if c, ok := sh.category(it.rec.Category); ok {
-		name, _ := c.Display(lang, s.lang)
+		name, _ := c.Display(lang, s.fallback)
 		v.Category = name.String()
 	}
+	v.AddedBy, v.BoughtBy = sh.memberName(it.rec.AddedBy), sh.memberName(it.rec.BoughtBy)
 	return v
 }
 
@@ -311,7 +349,7 @@ func (s *service) views(sh shop, items []item) []ItemView {
 }
 
 func (s *service) categoryView(c category, lang Language) CategoryView {
-	name, actual := c.Display(lang, s.lang)
+	name, actual := c.Display(lang, s.fallback)
 	names := c.Names(actual)
 	return CategoryView{ID: c.id, Language: actual, Name: name, Aliases: slices.Clone(names[min(1, len(names)):])}
 }
@@ -325,6 +363,10 @@ func (s *service) categoryViews(sh shop, lang Language) []CategoryView {
 }
 
 func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return AddResult{}, err
+	}
 	if err := checkBatch("items", len(a.Items)); err != nil {
 		return AddResult{}, err
 	}
@@ -356,7 +398,7 @@ func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
 					unknown = in.Category
 				}
 			}
-			if i := next.indexOpen(in.Name); i >= 0 {
+			if i := next.indexOpen(in.Name, in.Private); i >= 0 {
 				old := next.items[i]
 				upd := old
 				if !in.Quantity.IsZero() {
@@ -379,6 +421,7 @@ func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
 			}
 			next.items = append(next.items, item{rec: ItemRecord{
 				Name: in.Name, Quantity: in.Quantity, Category: cat, BuyOn: in.BuyOn, Status: statusOpen, AddedAt: now,
+				AddedBy: s.me(), Private: in.Private,
 			}})
 			entries = append(entries, entry{item: next.items[len(next.items)-1], outcome: outcomeAdded, unknown: unknown})
 			anyChange = true
@@ -407,6 +450,10 @@ func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
 }
 
 func (s *service) List(ctx context.Context, q ListQuery) (Listing, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
 	stored, err := s.store.Load(ctx)
 	if err != nil {
 		return Listing{}, err
@@ -460,7 +507,7 @@ func (s *service) List(ctx context.Context, q ListQuery) (Listing, error) {
 		})
 		g := Group{Category: id, Name: noCategory(lang)}
 		if c, ok := sh.category(id); ok {
-			name, _ := c.Display(lang, s.lang)
+			name, _ := c.Display(lang, s.fallback)
 			g.Name = name.String()
 		}
 		for _, it := range items {
@@ -497,6 +544,10 @@ func (s *service) unknownCategory(sh shop, r CategoryRef) error {
 }
 
 func (s *service) Categories(ctx context.Context, l Language) ([]CategoryView, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return nil, err
+	}
 	stored, err := s.store.Load(ctx)
 	if err != nil {
 		return nil, err
@@ -505,6 +556,10 @@ func (s *service) Categories(ctx context.Context, l Language) ([]CategoryView, e
 }
 
 func (s *service) SaveCategory(ctx context.Context, in SaveCategory) (SavedCategory, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return SavedCategory{}, err
+	}
 	var res SavedCategory
 	var target CategoryID
 	var first Label
@@ -592,7 +647,7 @@ func (s *service) SaveCategory(ctx context.Context, in SaveCategory) (SavedCateg
 }
 
 func (s *service) collision(l Label, o category) error {
-	name, _ := o.Display(s.lang, s.lang)
+	name, _ := o.Display(s.lang, s.fallback)
 	return fmt.Errorf("%w: the name %q already belongs to category %s (%s)", ErrConflict, l, o.id, name)
 }
 
@@ -641,6 +696,10 @@ func (s *service) byName(ctx context.Context, names []Name, apply func(shop) (sh
 }
 
 func (s *service) Check(ctx context.Context, m ByName) (MatchResult, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return MatchResult{}, err
+	}
 	return s.byName(ctx, m.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
 		open := sh.pool(item.IsOpen)
 		bought := sh.pool(item.IsBought)
@@ -671,12 +730,17 @@ func (s *service) Check(ctx context.Context, m ByName) (MatchResult, error) {
 		for _, i := range moved {
 			sh.items[i].rec.Status = statusBought
 			sh.items[i].rec.BoughtAt = now
+			sh.items[i].rec.BoughtBy = s.me()
 		}
 		return sh, sh.items, raws, len(moved) > 0
 	})
 }
 
 func (s *service) Remove(ctx context.Context, m ByName) (MatchResult, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return MatchResult{}, err
+	}
 	return s.byName(ctx, m.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
 		pool := sh.pool(func(item) bool { return true })
 		var raws []matchRaw
@@ -706,8 +770,12 @@ func (s *service) Remove(ctx context.Context, m ByName) (MatchResult, error) {
 }
 
 func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error) {
-	if u.Category == nil && u.BuyOn == nil && u.Quantity == nil && u.Bought == nil {
-		return MatchResult{}, fmt.Errorf("%w: pass at least one of category, buy_on, quantity, bought", ErrInvalid)
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return MatchResult{}, err
+	}
+	if u.Category == nil && u.BuyOn == nil && u.Quantity == nil && u.Bought == nil && u.Private == nil {
+		return MatchResult{}, fmt.Errorf("%w: pass at least one of category, buy_on, quantity, private, bought", ErrInvalid)
 	}
 	reopen := u.Bought != nil && !*u.Bought
 	return s.byName(ctx, u.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
@@ -731,8 +799,8 @@ func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error
 			case len(cands) > 0:
 				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
 			case len(hits) == 0:
-				if reopen && sh.indexOpen(n) >= 0 {
-					raws = append(raws, matchRaw{n, outcomeAlreadyOpen, []int{sh.indexOpen(n)}})
+				if reopen && sh.anyOpen(n) >= 0 {
+					raws = append(raws, matchRaw{n, outcomeAlreadyOpen, []int{sh.anyOpen(n)}})
 					continue
 				}
 				raws = append(raws, matchRaw{n, outcomeNotFound, nil})
@@ -747,23 +815,29 @@ func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error
 					}
 					return cmp.Compare(sh.items[a].rec.ID.Int64(), sh.items[b].rec.ID.Int64())
 				})
-				if o := sh.indexOpen(sh.items[last].rec.Name); o >= 0 {
+				if o := sh.indexOpen(sh.items[last].rec.Name, sh.items[last].rec.Private); o >= 0 {
 					raws = append(raws, matchRaw{n, outcomeAlreadyOpen, []int{o}})
 					continue
 				}
 				sh.items[last].rec.Status = statusOpen
 				sh.items[last].rec.BoughtAt = time.Time{}
+				sh.items[last].rec.BoughtBy = MemberID{}
 				s.apply(&sh.items[last].rec, u, cat)
 				raws = append(raws, matchRaw{n, outcomeReopened, []int{last}})
 				did = true
 			default:
 				outcome := outcomeUnchanged
+				if u.Private != nil && slices.ContainsFunc(hits, func(i int) bool { return sh.items[i].rec.AddedBy != s.me() }) {
+					raws = append(raws, matchRaw{n, outcomeNotYours, hits})
+					continue
+				}
 				for _, i := range hits {
 					old := sh.items[i].rec
 					s.apply(&sh.items[i].rec, u, cat)
 					if u.Bought != nil && *u.Bought {
 						sh.items[i].rec.Status = statusBought
 						sh.items[i].rec.BoughtAt = now
+						sh.items[i].rec.BoughtBy = s.me()
 					}
 					if sh.items[i].rec != old {
 						outcome, did = outcomeUpdated, true
@@ -787,9 +861,16 @@ func (s *service) apply(r *ItemRecord, u ItemChanges, cat CategoryID) {
 	if u.Quantity != nil {
 		r.Quantity = *u.Quantity
 	}
+	if u.Private != nil {
+		r.Private = *u.Private
+	}
 }
 
 func (s *service) ClearBought(ctx context.Context, q ClearQuery) (Cleared, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return Cleared{}, err
+	}
 	var res Cleared
 	_, changed, err := s.update(ctx, func(next shop) (shop, error) {
 		var only CategoryID

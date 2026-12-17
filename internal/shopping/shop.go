@@ -16,12 +16,20 @@ type Shop interface {
 	Categories() []Category
 	// Items returns the open and bought items in the order they were added.
 	Items() []Item
+	// Members returns the members of the household, for showing who added or
+	// bought an item. It is read-only: changes to it are not stored.
+	Members() []Member
 }
 
+// A Shop is one household's, as one member sees it: the private items of
+// other members are not in it.
 type shop struct {
-	cats  []category
-	items []item
+	cats    []category
+	items   []item
+	members []Member
 }
+
+func (s shop) Members() []Member { return slices.Clone(s.members) }
 
 func (s shop) Categories() []Category {
 	out := make([]Category, len(s.cats))
@@ -46,8 +54,8 @@ func EmptyShop() Shop { return shop{} }
 // use cases could not have produced: a category without an ID, a name that
 // belongs to two categories, an open item name twice, an item in a category
 // that does not exist, an archived item, or too many items.
-func RestoreShop(cats []Category, items []Item) (Shop, error) {
-	s := shop{}
+func RestoreShop(cats []Category, items []Item, members []Member) (Shop, error) {
+	s := shop{members: slices.Clone(members)}
 	for _, c := range cats {
 		if c.ID().IsZero() {
 			return nil, fmt.Errorf("%w: a stored category needs an id", ErrInvalid)
@@ -92,10 +100,12 @@ func (s shop) check() error {
 			return fmt.Errorf("%w: item %q is in category %s, which does not exist", ErrInvalid, it.rec.Name, it.rec.Category)
 		}
 		if it.IsOpen() {
-			if seen[it.rec.Name.key()] {
+			// A private item and a public one of the same name may both be open.
+			k := fmt.Sprint(it.rec.Private, it.rec.Name.key())
+			if seen[k] {
 				return fmt.Errorf("%w: %q is on the list twice", ErrInvalid, it.rec.Name)
 			}
-			seen[it.rec.Name.key()] = true
+			seen[k] = true
 		}
 	}
 	return nil
@@ -125,9 +135,9 @@ func (s shop) checkSize() error {
 // asShop returns sh as the implementation the rules work on.
 func asShop(sh Shop) shop {
 	if v, ok := sh.(shop); ok {
-		return shop{cats: slices.Clone(v.cats), items: slices.Clone(v.items)}
+		return shop{cats: slices.Clone(v.cats), items: slices.Clone(v.items), members: slices.Clone(v.members)}
 	}
-	out := shop{}
+	out := shop{members: sh.Members()}
 	for _, c := range sh.Categories() {
 		out.cats = append(out.cats, asCategory(c))
 	}
@@ -168,9 +178,34 @@ func (s shop) resolve(r CategoryRef) (CategoryID, bool) {
 	return c.id, ok
 }
 
-// indexOpen returns the index of the open item with this name, or -1.
-func (s shop) indexOpen(n Name) int {
-	return slices.IndexFunc(s.items, func(i item) bool { return i.IsOpen() && i.rec.Name.key() == n.key() })
+// indexOpen returns the index of the open item with this name, or -1. A public
+// item and a private one may share a name; private says which is meant.
+func (s shop) indexOpen(n Name, private bool) int {
+	return slices.IndexFunc(s.items, func(i item) bool {
+		return i.IsOpen() && i.rec.Name.key() == n.key() && i.rec.Private == private
+	})
+}
+
+// anyOpen returns the index of the open item with this name, private or not,
+// or -1.
+func (s shop) anyOpen(n Name) int {
+	if i := s.indexOpen(n, false); i >= 0 {
+		return i
+	}
+	return s.indexOpen(n, true)
+}
+
+// memberName is the display name of a member, empty if unknown.
+func (s shop) memberName(id MemberID) string {
+	if id.IsZero() {
+		return ""
+	}
+	for _, m := range s.members {
+		if m.ID() == id {
+			return m.Name()
+		}
+	}
+	return ""
 }
 
 // pool returns the indexes of the items for which keep is true.
