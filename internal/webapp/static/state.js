@@ -53,20 +53,20 @@ export function resolve(categories, text) {
 
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 
-// validateName gives the reason a name is refused by the server, or ''.
+// validateName gives a code for why the server would refuse a name, or ''.
 export function validateName(name) {
   const n = clean(name);
-  if (n === '') return 'Enter a name.';
-  if ([...n].length > 100) return 'The name is too long.';
+  if (n === '') return 'name_empty';
+  if ([...n].length > 100) return 'name_long';
   return '';
 }
 
 export function validateQuantity(q) {
-  return [...clean(q)].length > 40 ? 'The quantity is too long.' : '';
+  return [...clean(q)].length > 40 ? 'qty_long' : '';
 }
 
 export function validateDate(d) {
-  return d === '' || isDate(d) ? '' : 'The date must be YYYY-MM-DD.';
+  return d === '' || isDate(d) ? '' : 'date_bad';
 }
 
 const sameCategory = (a, b) => a.categoryId !== null && a.categoryId === b.categoryId;
@@ -98,6 +98,15 @@ export function applyOp(list, op, categories = []) {
         if (i >= 0) next.bought.push(next.open.splice(i, 1)[0]);
       }
       break;
+    case 'uncheck':
+      // The last one bought of a name comes back, unless the name is open.
+      for (const n of op.names || []) {
+        if (next.open.some((o) => key(o.name) === key(n))) continue;
+        let i = -1;
+        next.bought.forEach((b, j) => { if (key(b.name) === key(n)) i = j; });
+        if (i >= 0) next.open.push(next.bought.splice(i, 1)[0]);
+      }
+      break;
     case 'remove':
       for (const n of op.names || []) {
         next.open = next.open.filter((o) => key(o.name) !== key(n));
@@ -125,11 +134,63 @@ export function today(now = new Date()) {
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }
 
-// groups lists the open items by category in the order of the category IDs,
-// the items without one last; inside a group by buy-on date, the undated last.
-export function groups(list, day = today()) {
+// addDays moves a YYYY-MM-DD date by n days.
+export function addDays(iso, n) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// The day filter: { mode: 'today' | 'tomorrow' | 'date' | 'all', date }.
+// A day shows what is due up to it, overdue included, and everything undated,
+// as list_items does with on_or_before; 'all' shows everything.
+export const TODAY = { mode: 'today', date: '' };
+
+// limit is the last day the filter shows, or '' for no limit.
+export function limit(filter, day = today()) {
+  switch (filter.mode) {
+    case 'today': return day;
+    case 'tomorrow': return addDays(day, 1);
+    case 'date': return filter.date;
+    default: return '';
+  }
+}
+
+export function dayFilter(item, lim) {
+  return lim === '' || item.buyOn === '' || item.buyOn <= lim;
+}
+
+const tabOf = (item) => (item.categoryId === null ? 'none' : String(item.categoryId));
+
+// tabs are one per category in the order of the category IDs (those the phone
+// knows and those only items use), with 'all' first and 'none' last, each with
+// how many open items it holds. items are the open items after the day filter.
+export function tabs(categories, items) {
+  const count = (k) => (k === 'all' ? items.length : items.filter((i) => tabOf(i) === k).length);
+  const byId = new Map(categories.map((c) => [String(c.id), c.name]));
+  for (const i of items) if (i.categoryId !== null && !byId.has(String(i.categoryId))) byId.set(String(i.categoryId), i.category);
+  const ids = [...byId.keys()].sort((a, b) => Number(a) - Number(b));
+  return [
+    { key: 'all', count: count('all') },
+    ...ids.map((k) => ({ key: k, name: byId.get(k), count: count(k) })),
+    { key: 'none', count: count('none') },
+  ];
+}
+
+export function inTab(item, tab) {
+  return tab === 'all' || tabOf(item) === tab;
+}
+
+// shown lays out one tab: the open items due within the day filter, grouped
+// by category (one group when a category tab is open), by date inside a group
+// with the undated last, overdue marked; hidden is how many open items of the
+// tab the day filter keeps out.
+export function shown(list, filter, tab, day = today()) {
+  const lim = limit(filter, day);
+  const open = list.open.filter((i) => inTab(i, tab));
+  const visible = open.filter((i) => dayFilter(i, lim));
   const out = [];
-  for (const it of list.open) {
+  for (const it of visible) {
     let g = out.find((x) => x.categoryId === it.categoryId);
     if (!g) {
       g = { categoryId: it.categoryId, category: it.categoryId === null ? list.noCategory : it.category, items: [] };
@@ -139,12 +200,14 @@ export function groups(list, day = today()) {
   }
   out.sort((a, b) => (a.categoryId ?? Infinity) - (b.categoryId ?? Infinity));
   for (const g of out) g.items.sort((a, b) => (a.buyOn || '9999-99-99').localeCompare(b.buyOn || '9999-99-99'));
-  return out;
+  return { groups: out, hidden: open.length - visible.length };
 }
 
-// choices are the names and aliases to offer when typing a category.
-export function choices(categories) {
-  return categories.flatMap((c) => [c.name, ...c.aliases]);
+// neighbour is the tab one step left or right, or the same at the ends.
+export function neighbour(tabList, current, step) {
+  const i = tabList.findIndex((t) => t.key === current);
+  const j = Math.min(Math.max(i + step, 0), tabList.length - 1);
+  return tabList[i < 0 ? 0 : j].key;
 }
 
 // newId makes an operation ID the server accepts (8 to 64 of A-Z a-z 0-9 - _).

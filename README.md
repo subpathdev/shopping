@@ -105,8 +105,8 @@ checks who may call it, and nothing else may reach the port.
   returns the undated items.
 - `GET /api/v1/categories?language=` returns the categories with ID, display
   name and aliases.
-- `POST /api/v1/sync` applies a queue of operations (`add`, `check`, `remove`,
-  `clear`), each with an ID the client chose, and returns one result per
+- `POST /api/v1/sync` applies a queue of operations (`add`, `check`, `uncheck`,
+  `remove`, `clear`), each with an ID the client chose, and returns one result per
   operation and the list including the bought items. An operation is applied
   at most once, ever (the last 10000 IDs are remembered), so a client that
   lost the answer sends the whole queue again; the repeats come back as
@@ -114,8 +114,10 @@ checks who may call it, and nothing else may reach the port.
   1 to 100 operations per call. `add` takes `{name, quantity?, category?,
   buy_on?}`; an unknown category is reported as `unknown_category` and the item
   gets none. For a changed quantity, category or buy-on date the later
-  operation wins: `add` for an open name replaces them. `update_items` is a
-  tool for Claude and has no operation; a phone re-adds the item.
+  operation wins: `add` for an open name replaces them. `uncheck` puts
+  a bought item back on the list (the undo of `check`; the name is open then, so
+  repeating it changes nothing). `update_items` is a tool for Claude and has
+  no operation; a phone re-adds the item.
 - `GET /healthz` answers `ok`.
 
 | Variable | Default | Meaning |
@@ -140,11 +142,20 @@ new version replaces the old one).
   changes** in the phone's local storage. A tap on an item (bought), the ×
   (remove), adding an item (name, quantity, category, buy-on date) and "Clear
   bought" apply at once to what you see and join the queue.
-- Items are grouped by category, with the buy-on date on the row and overdue
-  dates marked. The category field offers the names and aliases the service
-  knows (in the language of the phone, else the default); the page matches what
-  you typed to a category as well as it can, and the server has the last word:
-  an unknown category leaves the item without one and shows a message.
+- **Day filter:** Today (the default each time the app opens: items due today or
+  earlier, plus the undated), Tomorrow, a date (due up to it) or All, so what is
+  planned for next week stays out of the shop trip. A line says how many items
+  the filter hides.
+- **Category tabs:** one tab per category (names in the language of the phone,
+  else the default `de`) plus All and None, each with the count of open items
+  that the day filter shows. Tap a tab or swipe the list sideways. On a category
+  tab, new items start in that category.
+- **Undo:** after a tick a toast offers "Undo", and a bought item (under the list)
+  goes back with a tap; both are the `uncheck` operation and work offline. The
+  × (remove) has an undo as well, which adds the item again.
+- Dates are on the rows with overdue ones marked. The category select offers the
+  categories the service knows; the server has the last word: an unknown
+  category leaves the item without one and shows a message.
 - The queue is sent to `POST /api/v1/sync` whenever there is a chance: at
   start, when the page becomes visible, when the phone goes online, after each
   change, and by tapping the status chip. Without signal it retries after 3,
@@ -174,7 +185,7 @@ batch calls (1 to 50 items or names):
 | `list_categories` | Read-only. The categories with ID, display name and aliases in `language` |
 | `save_category` | Creates a category from `names` (language tag to names, first is the display name), or with `category` adds names, aliases or a language. A name of another category is refused |
 | `check_items` | Marks matching open items as bought |
-| `update_items` | Changes `category`, `buy_on` or `quantity` of matching open items; `""` clears category or date; an unknown category changes nothing and is reported |
+| `update_items` | Changes `category`, `buy_on` or `quantity` of matching open items; `""` clears category or date; an unknown category changes nothing and is reported. `bought: false` is the undo of `check_items`: matching bought items go back on the list (the last one bought of a name; `already_open` if the name is open); `bought: true` ticks them |
 | `remove_items` | Deletes matching items, open or bought |
 | `clear_bought` | Archives the bought items of one category or all, keeping the history |
 

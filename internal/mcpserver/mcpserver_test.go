@@ -154,6 +154,13 @@ func TestShoppingArguments(t *testing.T) {
 		rec.updated.Category != nil || rec.updated.BuyOn == nil || !rec.updated.BuyOn.IsZero() || rec.updated.Quantity == nil || !rec.updated.Quantity.IsZero() {
 		t.Errorf("updated %q %+v", e, rec.updated)
 	}
+	// bought=false is the undo of check_items, and left out it keeps the status.
+	if rec.updated.Bought != nil {
+		t.Errorf("bought was left out: %+v", rec.updated)
+	}
+	if _, e := call("update_items", map[string]any{"names": []string{"milk"}, "bought": false}); e != "" || rec.updated.Bought == nil || *rec.updated.Bought {
+		t.Errorf("reopen %q %+v", e, rec.updated)
+	}
 
 	tooMany := make([]map[string]any, shopping.MaxBatch+1)
 	for i := range tooMany {

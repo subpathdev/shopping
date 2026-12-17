@@ -195,3 +195,23 @@ func TestStorageErrorsAreHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestUncheckOperationPutsAnItemBack(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	code, out := do(t, h, "POST", "/api/v1/sync", `{"operations":[
+		{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"2"}]},
+		{"id":"op-000002","type":"check","names":["milk"]},
+		{"id":"op-000003","type":"uncheck","names":["milk"]},
+		{"id":"op-000004","type":"uncheck","names":["milk"]}]}`)
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	r := arr(out["results"])
+	if at(r, 2)["status"] != "applied" || at(r, 2)["changed"] != true || at(r, 3)["changed"] != false {
+		t.Errorf("results %v", r)
+	}
+	code, out = do(t, h, "GET", "/api/v1/list?include_bought=true", "")
+	if code != 200 || len(arr(out["bought"])) != 0 || len(arr(out["open"])) != 1 {
+		t.Errorf("list %d %v", code, out)
+	}
+}

@@ -307,7 +307,7 @@
                 "type": "string"
               },
               "outcome": {
-                "description": "checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
                 "type": "string"
               }
             },
@@ -731,7 +731,7 @@
                 "type": "string"
               },
               "outcome": {
-                "description": "checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
                 "type": "string"
               }
             },
@@ -854,10 +854,17 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Change the category, buy_on date or quantity of open items, several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. Leave a field out to keep it; an empty string clears category or buy_on. An unknown category changes nothing for that item and is reported.",
+    "description": "Change the category, buy_on date or quantity of open items, or put bought items back on the list with bought=false (undo a tick), several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. Leave a field out to keep it; an empty string clears category or buy_on. An unknown category changes nothing for that item and is reported.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "bought": {
+          "description": "false puts bought items back on the list (undo a tick; names then match the bought items); true marks open items as bought. Leave out to keep the status.",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
         "buy_on": {
           "description": "New date YYYY-MM-DD; \"\" clears it. Leave out to keep it.",
           "type": [
@@ -873,7 +880,7 @@
           ]
         },
         "names": {
-          "description": "Open item names as the user says them; matched as in check_items.",
+          "description": "Item names as the user says them (open items, or bought ones with bought=false); matched as in check_items.",
           "items": {
             "type": "string"
           },
@@ -986,7 +993,7 @@
                 "type": "string"
               },
               "outcome": {
-                "description": "checked, removed, updated or unchanged; already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
                 "type": "string"
               }
             },

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,32 +12,47 @@
 </head>
 <body>
 <header>
-  <h1>Shopping</h1>
-  <button id="status" type="button" aria-live="polite">Loading…</button>
+  <h1 id="title">Einkauf</h1>
+  <button id="status" type="button" aria-live="polite">…</button>
 </header>
 
+<nav id="days" aria-label="Tag">
+  <button type="button" data-day="today">Heute</button>
+  <button type="button" data-day="tomorrow">Morgen</button>
+  <button type="button" data-day="date" id="day-date">Datum</button>
+  <button type="button" data-day="all">Alle</button>
+  <label class="sr" for="day-picker">Datum</label>
+  <input id="day-picker" type="date" tabindex="-1">
+</nav>
+
+<div id="tabs" role="tablist" aria-label="Kategorie"></div>
+
+<main id="open" aria-live="polite"></main>
+
+<details id="bought-section" hidden>
+  <summary id="bought-summary"></summary>
+  <ul id="bought"></ul>
+  <button id="clear" type="button">Erledigte entfernen</button>
+</details>
+
 <form id="add" autocomplete="off">
-  <label class="sr" for="name">Item</label>
-  <input id="name" name="name" placeholder="Add an item" enterkeyhint="done" required maxlength="100">
-  <label class="sr" for="quantity">Quantity</label>
-  <input id="quantity" name="quantity" placeholder="Qty" maxlength="40">
-  <label class="sr" for="category">Category</label>
-  <input id="category" name="category" placeholder="Category" list="categories" maxlength="60">
-  <datalist id="categories"></datalist>
-  <label class="sr" for="buy_on">Buy on</label>
-  <input id="buy_on" name="buy_on" type="date">
-  <button type="submit">Add</button>
+  <div id="more" hidden>
+    <label class="sr" for="quantity">Menge</label>
+    <input id="quantity" name="quantity" placeholder="Menge" maxlength="40">
+    <label class="sr" for="category">Kategorie</label>
+    <select id="category" name="category"></select>
+    <label class="sr" for="buy_on">Kaufen am</label>
+    <input id="buy_on" name="buy_on" type="date">
+  </div>
+  <div id="line">
+    <button id="toggle" type="button" aria-expanded="false" aria-label="Mehr">⋯</button>
+    <label class="sr" for="name">Artikel</label>
+    <input id="name" name="name" placeholder="Artikel hinzufügen" enterkeyhint="done" required maxlength="100">
+    <button id="submit" type="submit">+</button>
+  </div>
 </form>
 
-<main id="open" aria-label="To buy"></main>
-
-<section id="bought-section" hidden>
-  <h2>Bought</h2>
-  <ul id="bought"></ul>
-  <button id="clear" type="button">Clear bought</button>
-</section>
-
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-action" type="button" hidden></button></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

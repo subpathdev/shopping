@@ -662,3 +662,56 @@ func check(t *testing.T, e env, ns []shopping.Name) {
 		t.Fatal(err)
 	}
 }
+
+func TestReopen(t *testing.T) {
+	e := setup(t)
+	e.add(t, [4]string{"milk", "2", "Aldi", "2026-12-19"}, [4]string{"lamp", "", "", ""})
+	no, yes := false, true
+	run := func(u shopping.ItemChanges) []string {
+		t.Helper()
+		res, err := e.svc.Update(ctx, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, en := range res.Entries {
+			got = append(got, en.Name.String()+" "+en.Outcome.String()+" "+strings.Join(lines(en.Items), ","))
+		}
+		return got
+	}
+	// Nothing bought yet: the name is on the list already, a nonsense name is not found.
+	eq(t, "not bought", run(shopping.ItemChanges{Names: names(t, "milk", "bread"), Bought: &no}),
+		[]string{"milk already_open milk x2 @Supermarkt on 2026-12-19", "bread not_found "})
+	check(t, e, names(t, "milk"))
+	eq(t, "reopen keeps its fields", run(shopping.ItemChanges{Names: names(t, "milk"), Bought: &no}), []string{"milk reopened milk x2 @Supermarkt on 2026-12-19"})
+	l, _ := e.svc.List(ctx, shopping.ListQuery{IncludeBought: true})
+	if len(l.Bought) != 0 || len(l.Groups) != 2 {
+		t.Errorf("after reopen: %+v", l)
+	}
+	// Repeating it, as a resent queue would: the name is open, nothing changes.
+	res, err := e.svc.Update(ctx, shopping.ItemChanges{Names: names(t, "milk"), Bought: &no})
+	if err != nil || res.Changed || res.Entries[0].Outcome.String() != "already_open" {
+		t.Errorf("repeat: %+v %v", res, err)
+	}
+	// Reopening can change fields in the same call, and a name bought twice comes back once, the last one.
+	check(t, e, names(t, "milk"))
+	e.clock.Advance(time.Hour)
+	e.add(t, [4]string{"milk", "1", "", ""})
+	check(t, e, names(t, "milk"))
+	q := qty(t, "3")
+	got := run(shopping.ItemChanges{Names: names(t, "milk"), Bought: &no, Quantity: &q})
+	if len(got) != 1 || !strings.HasPrefix(got[0], "milk reopened milk x3") {
+		t.Errorf("twice bought: %v", got)
+	}
+	l, _ = e.svc.List(ctx, shopping.ListQuery{IncludeBought: true})
+	if len(l.Bought) != 1 || line(l.Bought[0]) != "milk x2 @Supermarkt on 2026-12-19" {
+		t.Errorf("the older purchase stays bought: %+v", l.Bought)
+	}
+	// An open name blocks a second reopen.
+	e.add(t, [4]string{"lamp", "", "", ""})
+	if got := run(shopping.ItemChanges{Names: names(t, "lamp"), Bought: &no}); got[0] != "lamp already_open lamp" {
+		t.Errorf("open lamp: %v", got)
+	}
+	// bought true is a check that can change fields too.
+	eq(t, "bought true", run(shopping.ItemChanges{Names: names(t, "lamp"), Bought: &yes}), []string{"lamp updated lamp"})
+}
