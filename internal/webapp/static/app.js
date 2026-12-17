@@ -273,6 +273,13 @@ async function sync() {
         syncing = false;
         return sync();
       }
+      // A 400 that names no operation (a body the server cannot read at all)
+      // would block the queue for ever: drop the first operation and go on.
+      toast(TEXT.dropped(error || 'bad request'));
+      state.queue = settle(state.queue, [sent[0].id]);
+      save(); render();
+      syncing = false;
+      return sync();
     }
     if (!res.ok) throw new Error(`status ${res.status}`);
     const body = await res.json();

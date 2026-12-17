@@ -164,16 +164,16 @@ func (s *syncer) apply(ctx context.Context, op Operation) (OperationResult, erro
 		r.Added, r.Changed = a.Entries, a.Changed
 	case opCheck:
 		var m MatchResult
-		m, err = svc.Check(ctx, ByName{Names: op.names})
+		m, err = svc.Check(ctx, ByName{Names: op.names, Exact: true})
 		r.Matched, r.Changed = m.Entries, m.Changed
 	case opRemove:
 		var m MatchResult
-		m, err = svc.Remove(ctx, ByName{Names: op.names})
+		m, err = svc.Remove(ctx, ByName{Names: op.names, Exact: true})
 		r.Matched, r.Changed = m.Entries, m.Changed
 	case opUncheck:
 		var m MatchResult
 		reopen := false
-		m, err = svc.Update(ctx, ItemChanges{Names: op.names, Bought: &reopen})
+		m, err = svc.Update(ctx, ItemChanges{Names: op.names, Exact: true, Bought: &reopen})
 		r.Matched, r.Changed = m.Entries, m.Changed
 	case opClear:
 		var c Cleared

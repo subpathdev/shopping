@@ -31,6 +31,8 @@ self.addEventListener('fetch', (event) => {
       if (res.ok && !req.headers.has('range')) cache.put(req.mode === 'navigate' ? '/' : req, res.clone());
       return res;
     }).catch(() => hit || Response.error());
+    // The refresh must finish even if the page has what it needs already.
+    event.waitUntil(fresh.catch(() => undefined));
     return hit || fresh;
   })());
 });

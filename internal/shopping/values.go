@@ -29,7 +29,9 @@ func oneLine(what, s string, maxRunes int) error {
 	switch {
 	case utf8.RuneCountInString(s) > maxRunes:
 		return fmt.Errorf("%w: %s longer than %d characters", ErrInvalid, what, maxRunes)
-	case !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl):
+	case !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || (unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d')
+	}):
 		return fmt.Errorf("%w: %s must be one line of text", ErrInvalid, what)
 	}
 	return nil

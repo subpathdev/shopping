@@ -175,3 +175,57 @@ func TestSyncUncheckIsIdempotent(t *testing.T) {
 		t.Errorf("end state: %s", got)
 	}
 }
+
+func TestSyncMatchesNamesExactly(t *testing.T) {
+	e := setup(t)
+	e.add(t, [4]string{"Milchreis", "", "", ""})
+	s := newSync(t, e)
+	res, err := s.Apply(ctx, []shopping.Operation{
+		shopping.CheckOperation(opID(t, "op-00000001"), names(t, "Milch")),
+		shopping.RemoveOperation(opID(t, "op-00000002"), names(t, "Milch")),
+		shopping.UncheckOperation(opID(t, "op-00000003"), names(t, "Milch")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if r.Changed {
+			t.Errorf("operation %s changed the list: %+v", r.ID, r)
+		}
+	}
+	eq(t, "list", listText(t, e), "ohne Kategorie: Milchreis || ")
+	// The forgiving rule stays for people and for Claude.
+	if r, err := e.svc.Check(ctx, shopping.ByName{Names: names(t, "Milch")}); err != nil || !r.Changed {
+		t.Errorf("forgiving check: %+v %v", r, err)
+	}
+}
+
+func TestTickNeverFailsOnSize(t *testing.T) {
+	e := setup(t)
+	for b := 0; b < 10; b++ {
+		var in shopping.NewItems
+		var ns []shopping.Name
+		for i := 0; i < 50; i++ {
+			n := name(t, fmt.Sprint("thing ", b, "-", i))
+			in.Items = append(in.Items, shopping.NewItem{Name: n})
+			ns = append(ns, n)
+		}
+		if _, err := e.svc.Add(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.svc.Check(ctx, shopping.ByName{Names: ns, Exact: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 500 bought: one more tick is still fine, adding says what to do.
+	e.add(t, [4]string{"extra", "", "", ""})
+	s := newSync(t, e)
+	res, err := s.Apply(ctx, []shopping.Operation{shopping.CheckOperation(opID(t, "op-00000001"), names(t, "extra"))})
+	if err != nil || res[0].Rejected != nil || !res[0].Changed {
+		t.Fatalf("tick at 500 bought: %+v %v", res, err)
+	}
+	_, err = e.svc.Add(ctx, shopping.NewItems{Items: []shopping.NewItem{{Name: name(t, "extra two")}}})
+	if !errors.Is(err, shopping.ErrTooLarge) || !strings.Contains(err.Error(), "clear the bought items") {
+		t.Fatalf("add: %v", err)
+	}
+}

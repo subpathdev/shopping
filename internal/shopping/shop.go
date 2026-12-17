@@ -86,24 +86,38 @@ func (s shop) check() error {
 			owner[l.key()] = c.id
 		}
 	}
-	open, bought := 0, 0
 	seen := map[string]bool{}
 	for _, it := range s.items {
 		if !it.rec.Category.IsZero() && !ids[it.rec.Category] {
 			return fmt.Errorf("%w: item %q is in category %s, which does not exist", ErrInvalid, it.rec.Name, it.rec.Category)
 		}
 		if it.IsOpen() {
-			open++
 			if seen[it.rec.Name.key()] {
 				return fmt.Errorf("%w: %q is on the list twice", ErrInvalid, it.rec.Name)
 			}
 			seen[it.rec.Name.key()] = true
+		}
+	}
+	return nil
+}
+
+// checkSize refuses a shop that grew past the limits. Only Add calls it: a
+// tick, an undo or a removal must never fail because the list is full, or a
+// queued tick would be lost.
+func (s shop) checkSize() error {
+	open, bought := 0, 0
+	for _, it := range s.items {
+		if it.IsOpen() {
+			open++
 		} else if it.IsBought() {
 			bought++
 		}
 	}
-	if open > maxItems || bought > maxItems {
-		return fmt.Errorf("%w: more than %d items", ErrTooLarge, maxItems)
+	switch {
+	case open > maxItems:
+		return fmt.Errorf("%w: more than %d open items; remove some first", ErrTooLarge, maxItems)
+	case bought > maxItems:
+		return fmt.Errorf("%w: more than %d bought items; clear the bought items first", ErrTooLarge, maxItems)
 	}
 	return nil
 }
@@ -171,18 +185,19 @@ func (s shop) pool(keep func(item) bool) []int {
 }
 
 // match finds the items a name means among the items at pool: an exact name
-// (ignoring case) wins; otherwise the name must be part of exactly one item
-// name. It returns the indexes of the items found, all with the same name, or,
+// (ignoring case) wins; otherwise, unless exact is set, the name must be part
+// of exactly one item name. Queued operations of a phone are exact: they name
+// an item the phone saw, and a part of another name is not that item. It returns the indexes of the items found, all with the same name, or,
 // if the name fits several different items, those as candidates (the first
 // item of each name).
-func (s shop) match(pool []int, n Name) (hits, candidates []int) {
+func (s shop) match(pool []int, n Name, exact bool) (hits, candidates []int) {
 	q := n.key()
 	for _, i := range pool {
 		if s.items[i].rec.Name.key() == q {
 			hits = append(hits, i)
 		}
 	}
-	if len(hits) > 0 {
+	if len(hits) > 0 || exact {
 		return hits, nil
 	}
 	var names []string

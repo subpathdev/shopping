@@ -4,7 +4,7 @@ The shopping list service (ADR-0027 in the private notes): the list in SQLite,
 an HTTP API (OpenAPI first), an offline-first web app (PWA) for the shop, and
 MCP tools so Claude (chat, voice, Code) uses the same list.
 
-Status: domain, SQLite adapter, HTTP API, MCP tools and the web app are in place; Dockerfile, release and the lab wiring are not.
+Status: domain, SQLite adapter, HTTP API, MCP tools, the web app, the Dockerfile and the release job are in place and the service runs in the home lab. ADR-0029 (households, login, category management) is being added on top.
 
 ## Plan
 
@@ -49,8 +49,14 @@ names per language) and ADR-0028 (HTTP API and offline-first PWA).
 - **Language:** answers use the `language` of the call, else the default
   (`DEFAULT_LANGUAGE`, `de`); a category without a name in it falls back to the
   default, then to any name.
-- **Limits:** 50 items or names per call, 100 operations per sync, 500 open and
-  500 bought items, 100 categories.
+- **Limits:** 50 items or names per call, 100 operations per sync, 100
+  categories. Adding is refused (with what to do) when there are more than 500
+  open or 500 bought items; ticking, undoing and removing are never refused
+  for size, so a queued tick is not lost.
+- **Queued operations match exactly:** an operation from the web app's queue
+  (`check`, `uncheck`, `remove` over `POST /api/v1/sync`) names an item the phone
+  saw, so it matches the exact name only (ignoring case), never a part of
+  another name. The forgiving substring rule is for people and Claude.
 - **`clear_bought`** archives (hides) bought items, optionally of one category;
   the history stays in the database.
 
@@ -95,8 +101,11 @@ the history, which is accepted as low impact.
 
 ## HTTP API
 
-The service has **no authentication of its own**: the gateway in front of it
-checks who may call it, and nothing else may reach the port.
+Until ADR-0029 is deployed the service has **no authentication of its own**,
+and the web route `shopping.home.subpath.de` has no login either: anyone on the
+LAN or VPN can read and change the list. What is checked in the service: a
+write must be `application/json` and must not come from another origin
+(`Origin` and `Sec-Fetch-Site`), so a web page of another site cannot write to it.
 
 - `GET /api/v1/list?category=&on_or_before=&language=&include_bought=` returns
   the open items grouped by category (display name in `language` plus the ID,
@@ -168,8 +177,8 @@ new version replaces the old one).
 - No inline script or style: the content security policy allows only the
   app's own files and the service's own API.
 
-The app uses the same gateway login as the API; offline-first means a missing
-connection is harmless, but the first load and every sync need one.
+Offline-first means a missing connection is harmless, but the first load and
+every sync need one. The route has no login yet (see HTTP API).
 
 ## MCP tools
 
@@ -185,7 +194,7 @@ batch calls (1 to 50 items or names):
 | `list_categories` | Read-only. The categories with ID, display name and aliases in `language` |
 | `save_category` | Creates a category from `names` (language tag to names, first is the display name), or with `category` adds names, aliases or a language. A name of another category is refused |
 | `check_items` | Marks matching open items as bought |
-| `update_items` | Changes `category`, `buy_on` or `quantity` of matching open items; `""` clears category or date; an unknown category changes nothing and is reported. `bought: false` is the undo of `check_items`: matching bought items go back on the list (the last one bought of a name; `already_open` if the name is open); `bought: true` ticks them |
+| `update_items` | Changes `category`, `buy_on` or `quantity` of matching open items; `""` clears category or date; an unknown category changes nothing and is reported. `bought: false` is the undo of `check_items`: matching bought items go back on the list (the last one bought of a name; `already_open` if the name is open); `bought: true` ticks them (`bought` is an extension of the ADR-0027 table, added for the undo) |
 | `remove_items` | Deletes matching items, open or bought |
 | `clear_bought` | Archives the bought items of one category or all, keeping the history |
 
