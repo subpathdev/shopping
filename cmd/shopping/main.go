@@ -1,6 +1,6 @@
 // Command shopping is the shopping list service: the list in SQLite, an HTTP
-// API and, later, a phone-friendly web app on one port and the MCP tools on
-// another (ADR-0027, ADR-0028).
+// API and the phone web app (PWA) on one port and the MCP tools on another
+// (ADR-0027, ADR-0028).
 //
 //	shopping [serve]   run both endpoints
 //	shopping version
@@ -24,6 +24,7 @@ import (
 	"github.com/subpathdev/shopping/internal/mcpserver"
 	"github.com/subpathdev/shopping/internal/shopping"
 	"github.com/subpathdev/shopping/internal/sqlite"
+	"github.com/subpathdev/shopping/internal/webapp"
 )
 
 // version is set at build time.
@@ -83,10 +84,21 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 	}
 	var clock systemClock
 	set := shopping.Settings{DefaultLanguage: cfg.DefaultLanguage, Location: cfg.Location}
+	web, err := webapp.Handler()
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("web app: %w", err)
+	}
 	svc := shopping.NewService(db, clock, set)
+	// The API and /healthz are the API's; everything else is the web app.
+	api := httpapi.New(svc, shopping.NewSync(db, clock, set), log)
+	root := http.NewServeMux()
+	root.Handle("/api/", api)
+	root.Handle("/healthz", api)
+	root.Handle("/", web)
 	return &app{
 		cfg: cfg, log: log, db: db,
-		api: httpapi.New(svc, shopping.NewSync(db, clock, set), log),
+		api: root,
 		mcp: mcpserver.New(svc, version, log).Handler(),
 	}, nil
 }
