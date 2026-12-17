@@ -1,0 +1,48 @@
+# Backstage catalog entry for this repository. Owner and system are defined in
+# the lab catalog; where it runs is set there too (resources.yaml).
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: shopping
+  title: Shopping list
+  description: Shopping list service (ADR-0027, ADR-0028) - SQLite, MCP tools for Claude, an HTTP API and an offline-first web app for the shop.
+  annotations:
+    github.com/project-slug: subpathdev/shopping
+  tags: [go, mcp, sqlite, pwa]
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:lab
+  system: jayantic
+  providesApis: [shopping-mcp, shopping-api]
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: shopping-mcp
+  description: MCP tools for the shopping list (add_items, list_items, list_categories, save_category, check_items, update_items, remove_items, clear_bought).
+  annotations:
+    github.com/project-slug: subpathdev/shopping
+spec:
+  type: mcp
+  lifecycle: experimental
+  owner: group:lab
+  system: jayantic
+  # tools/list snapshot, kept current by TestToolsMatchSnapshot.
+  definition:
+    $text: ./api/mcp-tools.json
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: shopping-api
+  description: HTTP API of the web app, with idempotent sync of queued operations. Not routed yet (ADR-0028 open question 1).
+  annotations:
+    github.com/project-slug: subpathdev/shopping
+spec:
+  type: openapi
+  lifecycle: experimental
+  owner: group:lab
+  system: jayantic
+  definition:
+    $text: ./api/openapi.yaml
