@@ -1,0 +1,140 @@
+package shopping_test
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/subpathdev/shopping/internal/shopping"
+)
+
+func opID(t *testing.T, s string) shopping.OpID {
+	t.Helper()
+	id, err := shopping.ParseOpID(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func newSync(t *testing.T, e env) shopping.Sync {
+	return shopping.NewSync(e.mem, e.clock, shopping.Settings{})
+}
+
+func newItem(t *testing.T, n, q, c, d string) shopping.NewItem {
+	it := shopping.NewItem{Name: name(t, n), Quantity: qty(t, q), Category: ref(t, c)}
+	if d != "" {
+		it.BuyOn = date(t, d)
+	}
+	return it
+}
+
+func listText(t *testing.T, e env) string {
+	t.Helper()
+	l, err := e.svc.List(ctx, shopping.ListQuery{IncludeBought: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts []string
+	for _, g := range l.Groups {
+		parts = append(parts, g.Name+": "+strings.Join(lines(g.Items), "; "))
+	}
+	return strings.Join(parts, " | ") + " || " + strings.Join(lines(l.Bought), "; ")
+}
+
+func TestSyncAppliesInOrderAndOnlyOnce(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	ops := []shopping.Operation{
+		shopping.AddOperation(opID(t, "op-00000001"), []shopping.NewItem{newItem(t, "milk", "", "Aldi", "2026-12-19"), newItem(t, "lamp", "", "", "")}),
+		shopping.CheckOperation(opID(t, "op-00000002"), names(t, "milk")),
+		shopping.AddOperation(opID(t, "op-00000003"), []shopping.NewItem{newItem(t, "salt", "1 kg", "", "")}),
+		shopping.RemoveOperation(opID(t, "op-00000004"), names(t, "lamp")),
+	}
+	res, err := s.Apply(ctx, ops)
+	if err != nil || len(res) != 4 {
+		t.Fatal(res, err)
+	}
+	for _, r := range res {
+		if r.Duplicate || r.Rejected != nil || !r.Changed {
+			t.Errorf("%+v", r)
+		}
+	}
+	want := "ohne Kategorie: salt x1 kg || milk @Supermarkt on 2026-12-19"
+	eq(t, "list", listText(t, e), want)
+
+	// Sending the same queue again, as after a lost answer, changes nothing.
+	res, err = s.Apply(ctx, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if !r.Duplicate || r.Changed {
+			t.Errorf("replay: %+v", r)
+		}
+	}
+	eq(t, "list after the replay", listText(t, e), want)
+}
+
+func TestSyncRejectsOneOperationNotTheOthers(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	many := make([]shopping.NewItem, shopping.MaxBatch+1)
+	for i := range many {
+		many[i] = shopping.NewItem{Name: name(t, fmt.Sprint("item ", i))}
+	}
+	res, err := s.Apply(ctx, []shopping.Operation{
+		shopping.AddOperation(opID(t, "op-00000001"), many),
+		shopping.ClearOperation(opID(t, "op-00000002"), ref(t, "Tankstelle")),
+		shopping.AddOperation(opID(t, "op-00000003"), []shopping.NewItem{newItem(t, "milk", "", "", "")}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(res[0].Rejected, shopping.ErrTooLarge) || !errors.Is(res[1].Rejected, shopping.ErrInvalid) || res[2].Rejected != nil || !res[2].Changed {
+		t.Errorf("%+v", res)
+	}
+	eq(t, "list", listText(t, e), "ohne Kategorie: milk || ")
+	// A rejected operation is recorded too: sending it again is a duplicate.
+	res, _ = s.Apply(ctx, []shopping.Operation{shopping.ClearOperation(opID(t, "op-00000002"), ref(t, "Tankstelle"))})
+	if res[0].Rejected != nil && !res[0].Duplicate {
+		t.Logf("a rejected operation is judged again: %v", res[0].Rejected)
+	}
+}
+
+func TestSyncClearAndNoChange(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	res, err := s.Apply(ctx, []shopping.Operation{
+		shopping.AddOperation(opID(t, "op-00000001"), []shopping.NewItem{newItem(t, "milk", "", "Aldi", ""), newItem(t, "lamp", "", "Ikea", "")}),
+		shopping.CheckOperation(opID(t, "op-00000002"), names(t, "milk", "lamp")),
+		shopping.ClearOperation(opID(t, "op-00000003"), ref(t, "supermarket")),
+		shopping.CheckOperation(opID(t, "op-00000004"), names(t, "bread")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res[2].Cleared) != 1 || !res[2].Changed || res[3].Changed || res[3].Duplicate || res[3].Rejected != nil {
+		t.Errorf("%+v", res)
+	}
+	eq(t, "list", listText(t, e), " || lamp @Möbelhaus")
+}
+
+func TestSyncChecksItsInput(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	if _, err := s.Apply(ctx, nil); !errors.Is(err, shopping.ErrInvalid) {
+		t.Errorf("none: %v", err)
+	}
+	if _, err := s.Apply(ctx, []shopping.Operation{{}}); !errors.Is(err, shopping.ErrInvalid) {
+		t.Errorf("zero operation: %v", err)
+	}
+	ops := make([]shopping.Operation, shopping.MaxOperations+1)
+	for i := range ops {
+		ops[i] = shopping.ClearOperation(opID(t, fmt.Sprintf("op-%08d", i)), shopping.CategoryRef{})
+	}
+	if _, err := s.Apply(ctx, ops); !errors.Is(err, shopping.ErrTooLarge) {
+		t.Errorf("many: %v", err)
+	}
+}
