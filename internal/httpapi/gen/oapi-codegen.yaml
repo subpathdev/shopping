@@ -1,0 +1,9 @@
+package: gen
+output: api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output-options:
+  # The names the handler uses, not the generator's guesses.
+  skip-prune: true

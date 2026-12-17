@@ -1,0 +1,235 @@
+openapi: 3.0.3
+info:
+  title: shopping
+  version: 0.2.0
+  description: >
+    The shopping list of the home lab (ADR-0027, ADR-0028). The service has no
+    login of its own: the gateway in front of it checks who may call it.
+servers:
+  - url: /
+paths:
+  /api/v1/list:
+    get:
+      operationId: getList
+      summary: The open items grouped by category, and the bought ones on request
+      parameters:
+        - name: category
+          in: query
+          description: Only this category, as a name or alias in any language, or the ID.
+          schema: { type: string }
+        - name: on_or_before
+          in: query
+          description: Only items due up to this day (YYYY-MM-DD), plus the undated ones.
+          schema: { type: string }
+        - name: language
+          in: query
+          description: Language of the category names, such as de or en. Default is the service's.
+          schema: { type: string }
+        - name: include_bought
+          in: query
+          description: Also return the bought items.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The list
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/List" }
+        "400": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories:
+    get:
+      operationId: getCategories
+      summary: The known categories
+      parameters:
+        - name: language
+          in: query
+          description: Language of the names, such as de or en. Default is the service's.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The categories, in the order of their IDs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryList" }
+        "400": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/sync:
+    post:
+      operationId: sync
+      summary: Apply queued operations, then return the list
+      description: >
+        A client that was offline sends its queue. Every operation has an ID the
+        client chose; an operation is applied at most once, so the whole queue
+        can be sent again after a lost answer. An operation that is wrong is
+        reported as rejected and does not stop the others; the client drops it.
+        The answer always holds the list including the bought items.
+      parameters:
+        - name: language
+          in: query
+          description: Language of the category names in the list of the answer; the results of the operations use the default.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncRequest" }
+      responses:
+        "200":
+          description: One result per operation, and the list after them
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: The call was not applied
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Item:
+      type: object
+      description: An item to add.
+      required: [name]
+      properties:
+        name: { type: string, description: One line, not translated. }
+        quantity: { type: string, description: Free text such as 2 or 1 kg. }
+        category: { type: string, description: A name or alias in any language, or the ID. Unknown ones are reported and the item gets none. }
+        buy_on: { type: string, description: The day to buy it, YYYY-MM-DD. }
+    ListedItem:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        quantity: { type: string }
+        category_id: { type: integer, format: int64, description: Absent if the item has no category yet. }
+        category: { type: string, description: Display name in the language of the call. }
+        buy_on: { type: string, format: date }
+        overdue: { type: boolean, description: An open item whose date is before today. }
+    Group:
+      type: object
+      required: [category, items]
+      properties:
+        category_id: { type: integer, format: int64, description: Absent for the items without a category. }
+        category: { type: string, description: Display name, or a text for no category yet. }
+        items:
+          type: array
+          description: By buy-on date, the undated last.
+          items: { $ref: "#/components/schemas/ListedItem" }
+    List:
+      type: object
+      required: [language, today, open]
+      properties:
+        language: { type: string, description: The language of the category names. }
+        today: { type: string, format: date }
+        open:
+          type: array
+          description: In the order of the categories; the items without one last.
+          items: { $ref: "#/components/schemas/Group" }
+        bought:
+          type: array
+          description: Only with include_bought, and always in a sync answer.
+          items: { $ref: "#/components/schemas/ListedItem" }
+    Category:
+      type: object
+      required: [id, name, language]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        language: { type: string, description: The language name and aliases are in. }
+        aliases:
+          type: array
+          items: { type: string }
+    CategoryList:
+      type: object
+      required: [categories]
+      properties:
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/Category" }
+    OperationType:
+      type: string
+      enum: [add, check, remove, clear]
+    Operation:
+      type: object
+      required: [id, type]
+      properties:
+        id:
+          type: string
+          description: Chosen by the client, 8 to 64 letters, digits, - or _.
+        type: { $ref: "#/components/schemas/OperationType" }
+        items:
+          type: array
+          description: For add, 1 to 50.
+          items: { $ref: "#/components/schemas/Item" }
+        names:
+          type: array
+          description: For check and remove, 1 to 50, as a person says them.
+          items: { type: string }
+        category:
+          type: string
+          description: For clear, only the bought items of this category; default all.
+    SyncRequest:
+      type: object
+      required: [operations]
+      properties:
+        operations:
+          type: array
+          description: 1 to 100, applied in order.
+          items: { $ref: "#/components/schemas/Operation" }
+    AddedItem:
+      type: object
+      required: [item, outcome]
+      properties:
+        item: { $ref: "#/components/schemas/ListedItem" }
+        outcome: { type: string, enum: [added, already_listed, updated] }
+        before: { $ref: "#/components/schemas/ListedItem" }
+        unknown_category: { type: string, description: The category that was named and does not exist. }
+    MatchedName:
+      type: object
+      required: [name, outcome]
+      properties:
+        name: { type: string }
+        outcome: { type: string, enum: [checked, removed, already_bought, not_found, ambiguous] }
+        items:
+          type: array
+          description: The items changed; for ambiguous the candidates.
+          items: { $ref: "#/components/schemas/ListedItem" }
+    OperationResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [applied, duplicate, rejected]
+          description: >
+            applied: done (see changed). duplicate: applied before, nothing was
+            done. rejected: wrong for ever, drop it (see error).
+        changed: { type: boolean, description: False if the operation found nothing to change. }
+        error: { type: string }
+        added:
+          type: array
+          items: { $ref: "#/components/schemas/AddedItem" }
+        matched:
+          type: array
+          items: { $ref: "#/components/schemas/MatchedName" }
+        cleared:
+          type: array
+          items: { $ref: "#/components/schemas/ListedItem" }
+    SyncResponse:
+      type: object
+      required: [results, list]
+      properties:
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/OperationResult" }
+        list: { $ref: "#/components/schemas/List" }
