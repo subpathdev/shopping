@@ -1,4 +1,4 @@
-package httpapi
+package auth
 
 import (
 	"mime"
@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// guard refuses writes that a web page of another site could make: a write
+// WriteGuard refuses writes that a web page of another site could make: a write
 // must be JSON, which a cross-site form or a "simple" fetch cannot send
 // without a preflight, and must not come from another origin. It closes the
 // cross-site write of the review of 2026-12-17 (finding 1). Reads pass.
-func guard(next http.Handler) http.Handler {
+func WriteGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -21,15 +21,16 @@ func guard(next http.Handler) http.Handler {
 		switch r.Header.Get("Sec-Fetch-Site") {
 		case "", "same-origin", "none":
 		default:
-			writeError(w, http.StatusForbidden, "cross-site writes are not allowed")
+			WriteJSONError(w, http.StatusForbidden, "cross-site writes are not allowed")
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" && !sameOrigin(o, r) {
-			writeError(w, http.StatusForbidden, "cross-site writes are not allowed")
+			WriteJSONError(w, http.StatusForbidden, "cross-site writes are not allowed")
 			return
 		}
-		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-			writeError(w, http.StatusUnsupportedMediaType, "send the body as application/json")
+		// A DELETE has no body, and a cross-site one needs a preflight anyway.
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
+			WriteJSONError(w, http.StatusUnsupportedMediaType, "send the body as application/json")
 			return
 		}
 		next.ServeHTTP(w, r)

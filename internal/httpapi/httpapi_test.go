@@ -33,7 +33,7 @@ func (failing) UpdateOnce(context.Context, shopping.OpID, func(shopping.Shop) (s
 func newHandler(store shopping.OnceList) http.Handler {
 	clock := shoppingtest.NewClock(time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC))
 	set := shopping.Settings{}
-	h := New(shopping.NewService(store, clock, set), shopping.NewSync(store, clock, set), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := New(shopping.NewService(store, clock, set), shopping.NewSync(store, clock, set), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	// The tests are signed in as the first test member, unless they say so.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Test-Anonymous") == "" {
