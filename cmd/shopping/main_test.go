@@ -167,3 +167,25 @@ func TestToolsAndAPIShareTheList(t *testing.T) {
 		t.Errorf("clear: %v", out)
 	}
 }
+
+// The same port serves the web app and the API, and the app's files do not
+// shadow the API.
+func TestWebAppAndAPIOnOnePort(t *testing.T) {
+	a, srv := start(t, t.TempDir())
+	defer srv.Close()
+	defer func() { _ = a.db.Close() }()
+	for path, want := range map[string]string{"/": "<title>Shopping</title>", "/sw.js": "shopping-", "/api/v1/list": `"open"`, "/healthz": "ok"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != 200 || !strings.Contains(string(b), want) {
+			t.Errorf("%s: %d %.80s", path, res.StatusCode, b)
+		}
+	}
+	if res, err := http.Get(srv.URL + "/api/v1/nothing"); err != nil || res.StatusCode != 404 {
+		t.Errorf("unknown API path: %v %v", res, err)
+	}
+}

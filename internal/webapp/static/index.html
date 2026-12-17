@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2e7d32">
+<title>Shopping</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Shopping</h1>
+  <button id="status" type="button" aria-live="polite">Loading…</button>
+</header>
+
+<form id="add" autocomplete="off">
+  <label class="sr" for="name">Item</label>
+  <input id="name" name="name" placeholder="Add an item" enterkeyhint="done" required maxlength="100">
+  <label class="sr" for="quantity">Quantity</label>
+  <input id="quantity" name="quantity" placeholder="Qty" maxlength="40">
+  <label class="sr" for="category">Category</label>
+  <input id="category" name="category" placeholder="Category" list="categories" maxlength="40">
+  <datalist id="categories"></datalist>
+  <button type="submit">Add</button>
+</form>
+
+<main id="open" aria-label="To buy"></main>
+
+<section id="bought-section" hidden>
+  <h2>Bought</h2>
+  <ul id="bought"></ul>
+  <button id="clear" type="button">Clear bought</button>
+</section>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
