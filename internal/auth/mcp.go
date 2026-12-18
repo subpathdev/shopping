@@ -34,7 +34,7 @@ const (
 type MCPConfig struct {
 	Mode MCPMode
 	// Issuer and Audience are for MCPJWT: the provider and the resource the
-	// token was issued for (https://mcp.subpath.de/shopping/mcp).
+	// token was issued for (https://mcp.example/shopping/mcp).
 	Issuer, Audience string
 	// SubjectHeader is the header of MCPHeader.
 	SubjectHeader string

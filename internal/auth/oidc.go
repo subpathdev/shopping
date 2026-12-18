@@ -23,14 +23,14 @@ import (
 
 // OIDCConfig is the OpenID Connect client of the web app.
 type OIDCConfig struct {
-	// Issuer is the identity provider (Pocket ID), e.g. https://id.subpath.de.
+	// Issuer is the identity provider (Pocket ID), e.g. https://idp.example.
 	Issuer string
 	// ClientID and ClientSecret are the OIDC client of the web app. An empty
 	// secret makes it a public client: PKCE alone protects the code.
 	ClientID     string
 	ClientSecret string
 	// PublicURL is where the web app is reached, e.g.
-	// https://shopping.home.subpath.de; the callback is PublicURL/auth/callback.
+	// https://shopping.example; the callback is PublicURL/auth/callback.
 	PublicURL string
 	// Group is the group whose members may sign in (default shopping);
 	// GroupsClaim is the claim that lists a user's groups (default groups).

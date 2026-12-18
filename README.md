@@ -87,55 +87,42 @@ live side by side and never see each other.
 - **Archive retention:** archived items (`clear_bought`) are deleted for good 30
   days after they were archived, by a job in the service (at start, then hourly);
   the count goes into a log line. Open and bought items are never touched.
-- Until PR "login" (this branch), `AUTH_MODE=dev` makes every call a fixed
-  account (`DEV_SUBJECT`, `DEV_NAME`). It is for local development only and the
-  service refuses to start without an `AUTH_MODE`.
 
-## Storage (ADR-0027, ADR-0007)
+### Login (ADR-0029)
 
-One SQLite file, `$DATA_DIR/shopping.db`. Migrations are versioned in
-`PRAGMA user_version`; the first creates the tables and seeds the categories
-1 supermarket (de: Supermarkt, Aldi, Rewe, Lidl; en: supermarket, grocery
-store), 2 drugstore (Drogerie, dm, Rossmann), 3 furniture (Möbelhaus, Ikea;
-furniture store, Ikea), 4 hardware (Baumarkt) and 5 pharmacy (Apotheke), with
-English names added for the last three. A database from a newer version is
-refused. The seed is data, not code: names are changed by voice
-(`save_category`), never by a new migration.
+`AUTH_MODE=oidc` (the production mode) logs the web app in with an OpenID
+Connect provider (Pocket ID): authorization code flow with PKCE (S256), `state`
+cookie and nonce, checked with `go-oidc`. Only accounts in the group
+`OIDC_GROUP` (default `shopping`, read from the ID token's `OIDC_GROUPS_CLAIM`,
+else from userinfo) get a session; others see a refusal page and no session.
+Sessions are server-side (cookie `shopping_session`, only the hash is stored,
+30 days, table `session`). Writes must be JSON from the same origin
+(`auth.WriteGuard`). An account in the group but without a household can only
+redeem an invite (`/invite/<code>` in the web app); the first login on an empty
+service becomes the owner.
 
-- `items`: `name`, `quantity`, `category_id`, `buy_on`, `status` (open, bought,
-  archived), `added_at`, `bought_at`, `archived_at`. A unique index allows one
-  open item per name (ignoring case); `remove_items` deletes, `clear_bought`
-  archives, which keeps the history.
-- `category` (integer, AUTOINCREMENT, never reused) and `category_name`
-  (language tag, position, display flag, name; a name is unique per language).
-- `applied_ops`: the last 10 000 operation IDs of clients (ADR-0028).
-- Migration 2 (ADR-0029) adds `household`, `member` and `invite`, and
-  `household_id` to `category`, `category_name` and `items` (plus `added_by`,
-  `bought_by`, `private` on items). Everything that existed moves into
-  household 1. Columns are added in place, so no id changes and the AUTOINCREMENT
-  counters keep their values (ids are never reused). Triggers keep an item and its
-  category in one household; the unique indexes (open item name, category name)
-  are per household. A test builds a version-1 database, migrates it and checks
-  items, history, ids and the first login claiming household 1. It is not yet
-  run on a copy of the real file (that lives only on the cluster, see
-  the deployment notes).
+**MCP identity** (`MCP_IDENTITY`): `jwt` (default) checks the Bearer token
+against the provider (issuer, signature, audience `MCP_AUDIENCE`) and maps its
+subject to the member; `header` trusts the subject in `MCP_SUBJECT_HEADER` set by
+a gateway in front (only behind one that strips it from outside); `subject`
+treats every MCP call as the fixed `MCP_SUBJECT` (a stop-gap while the gateway
+forwards no identity). A subject that is no member gets a tool error telling
+the person to ask for an invite link.
 
-**Backup and loss (ADR-0007):** `Backup` writes a consistent snapshot with
-`VACUUM INTO`; opening the copy as the database is the restore (tested). The
-shared off-node backup is still the open follow-up of ADR-0007, so until it
-exists the data lives on one disk. Losing the database loses the open items and
-the history, which is accepted as low impact.
+`AUTH_MODE=dev` makes every call a fixed account (`DEV_SUBJECT`, `DEV_NAME`)
+for local development only. `go run ./cmd/fakeidp -user sub:Name:group` is a
+fake provider for local runs and tests (never for production).
 
 ## Code layout
 
 | Path | Contents |
 | :--- | :--- |
 | `internal/shopping` | Domain: values (`Name`, `Quantity`, `Label`, `Language`, `Date`, `CategoryID`, `CategoryRef`, `OpID`), entities (`Item`, `Category`, `Shop`), the `Service`, `Sync`, `Accounts` and `Retention` use cases (`Household`, `Member`, `Caller`, invites) and the `ShoppingList` / `OnceList` / `Directory` / `Archive` ports |
-| `internal/auth` | Transport side of identity: puts the `Caller` into the request context (dev mode; login and MCP token follow) |
+| `internal/auth` | Transport side of identity: OIDC login and sessions, the write guard, MCP identity modes, dev mode; `fakeidp/` is a fake provider for tests |
 | `internal/sqlite` | Adapter: the `OnceList`, `Directory` and `Archive` ports on a SQLite file with the tables `items`, `category`, `category_name`, `household`, `member`, `invite`, `applied_ops`; migrations in `migrate.go`; `Backup` writes a consistent copy (`VACUUM INTO`), which opened as the database is the restore |
 | `internal/httpapi` | Transport: the HTTP API of `api/openapi.yaml` on the use cases (`Service`, `Sync`); `gen/` is generated by oapi-codegen and never edited |
 | `internal/mcpserver` | Transport: the MCP endpoint with the eight tools on `shopping.Service`; `api/mcp-tools.json` is the `tools/list` snapshot (`go test ./cmd/shopping -update`) |
-| `internal/webapp` | The web app (PWA), embedded and served at `/` on the API port: `static/` holds the files (no build step), `state.js` the pure list and queue logic, `state.test.js` its tests |
+| `internal/webapp` | The web app (PWA), embedded and served at `/` on the API port: `static/` holds the files (no build step), `state.js` the pure list and queue logic, `account.js` the account, member and invite screen; `state.test.js` and `static/account.test.js` test them |
 | `internal/config` | Environment configuration |
 | `api/openapi.yaml` | The API, spec first |
 | `internal/shopping/shoppingtest` | In-memory store and clock for tests |
@@ -143,10 +130,8 @@ the history, which is accepted as low impact.
 
 ## HTTP API
 
-Until ADR-0029 is deployed the service has **no authentication of its own**,
-and the web route `shopping.home.subpath.de` has no login either: anyone on the
-LAN or VPN can read and change the list. What is checked in the service: a
-write must be `application/json` and must not come from another origin
+With `AUTH_MODE=oidc` every call needs a session (see Login above); in `dev`
+mode there is none. A write must be `application/json` and must not come from another origin
 (`Origin` and `Sec-Fetch-Site`), so a web page of another site cannot write to it.
 
 - `GET /api/v1/list?category=&on_or_before=&language=&include_bought=` returns
@@ -176,7 +161,10 @@ write must be `application/json` and must not come from another origin
 | `SHOPPING_ADDR` | `:8080` | Where the HTTP API listens |
 | `SHOPPING_MCP_ADDR` | `:8081` | Where the MCP endpoint (`/mcp`) listens; must differ |
 | `DATA_DIR` | `data` | The database is `$DATA_DIR/shopping.db` |
-| `AUTH_MODE` | required | `dev`: every call is made as one fixed account (local development only) |
+| `AUTH_MODE` | required | `oidc` (login) or `dev` (one fixed account, local development only) |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` / `OIDC_CLIENT_SECRET_FILE`, `PUBLIC_URL` | required for `oidc` | The provider and this service's public base URL (callback `PUBLIC_URL/auth/callback`); the secret is never logged |
+| `OIDC_GROUP`, `OIDC_GROUPS_CLAIM` | `shopping`, `groups` | The access group and the claim that lists groups |
+| `MCP_IDENTITY`, `MCP_AUDIENCE`, `MCP_SUBJECT_HEADER`, `MCP_SUBJECT` | `jwt`, –, `X-Authenticated-Subject`, – | MCP identity mode and its settings (`jwt` needs the audience) |
 | `DEV_SUBJECT`, `DEV_NAME` | `dev`, `Dev` | The account of `AUTH_MODE=dev` |
 | `DEFAULT_LANGUAGE` | `de` | Language of category names when a call passes none (a household's own default is `de`) |
 | `TIMEZONE` | `Europe/Berlin` | Decides what "today" is, for overdue dates |
@@ -258,7 +246,7 @@ go vet ./... && go test -race ./...
 The web app's logic has tests for Node 22 or later (no packages needed):
 
 ```bash
-node --test internal/webapp/state.test.js
+node --test internal/webapp/state.test.js internal/webapp/static/account.test.js
 ```
 
 ## Image and release
