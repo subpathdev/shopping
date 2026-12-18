@@ -454,8 +454,14 @@ func save(ctx context.Context, tx execer, sc scope, cur, next shopping.Shop) err
 	if err := saveItems(ctx, tx, sc, cur, next); err != nil {
 		return err
 	}
+	merges := shopping.Merges(next)
 	for _, id := range removed {
-		// The archived items are history: they keep no category.
+		// Items the caller could not see follow a merge; the others lose the category.
+		if to, ok := merges[id]; ok {
+			if _, err := tx.ExecContext(ctx, "UPDATE items SET category_id = ? WHERE category_id = ? AND household_id = ?", to, id, sc.household); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE items SET category_id = NULL WHERE category_id = ? AND household_id = ?", id, sc.household); err != nil {
 			return err
 		}

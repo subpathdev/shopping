@@ -60,6 +60,106 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/save:
+    post:
+      operationId: saveCategory
+      summary: Create a category or add names to one
+      description: Without category a new category is created; with it the names are added. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaveCategoryRequest" }
+      responses:
+        "200":
+          description: Saved, or unchanged if all names were there
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedCategory" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/rename:
+    post:
+      operationId: renameCategory
+      summary: Rename one name of a category
+      description: Replaces a name or alias in one language. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenameCategoryRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/remove-name:
+    post:
+      operationId: removeCategoryName
+      summary: Remove a name or alias from a category
+      description: The last name of a category, and the last name in the household language, cannot be removed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemoveCategoryNameRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/delete:
+    post:
+      operationId: deleteCategory
+      summary: Delete a category
+      description: Without confirm nothing is deleted and the answer is a preview with the number of open and bought items. Open items fall back to no category; bought items keep their history without one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeleteCategoryRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryDeletion" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/merge:
+    post:
+      operationId: mergeCategories
+      summary: Merge a category into another
+      description: Moves the items and names of from into into and deletes from. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MergeCategoriesRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /api/v1/sync:
     post:
       operationId: sync
@@ -368,6 +468,66 @@ components:
         aliases:
           type: array
           items: { type: string }
+    SaveCategoryRequest:
+      type: object
+      required: [names]
+      properties:
+        category: { type: string, description: An existing category to add the names to; empty creates one. }
+        names:
+          type: object
+          description: Language tag to names; the first name of a language is its display name.
+          additionalProperties:
+            type: array
+            items: { type: string }
+    SavedCategory:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [created, extended, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+        added:
+          type: array
+          items: { type: string }
+    RenameCategoryRequest:
+      type: object
+      required: [category, from, to]
+      properties:
+        category: { type: string, description: A name, alias or the ID. }
+        language: { type: string, description: The language of the name; default is the caller's. }
+        from: { type: string }
+        to: { type: string }
+    RemoveCategoryNameRequest:
+      type: object
+      required: [category, name]
+      properties:
+        category: { type: string }
+        name: { type: string }
+    DeleteCategoryRequest:
+      type: object
+      required: [category]
+      properties:
+        category: { type: string }
+        confirm: { type: boolean, description: Delete for real. Without it the call only previews. }
+    MergeCategoriesRequest:
+      type: object
+      required: [from, into]
+      properties:
+        from: { type: string }
+        into: { type: string }
+    CategoryChange:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [renamed, removed, merged, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+    CategoryDeletion:
+      type: object
+      required: [outcome, open, bought]
+      properties:
+        outcome: { type: string, enum: [preview, deleted, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+        open: { type: integer, description: Open items of the category that the caller can see. They get no category. }
+        bought: { type: integer, description: Bought items; they keep their history without a category. }
     CategoryList:
       type: object
       required: [categories]

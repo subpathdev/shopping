@@ -38,6 +38,51 @@ func (e AddedItemOutcome) Valid() bool {
 	}
 }
 
+// Defines values for CategoryChangeOutcome.
+const (
+	CategoryChangeOutcomeMerged    CategoryChangeOutcome = "merged"
+	CategoryChangeOutcomeRemoved   CategoryChangeOutcome = "removed"
+	CategoryChangeOutcomeRenamed   CategoryChangeOutcome = "renamed"
+	CategoryChangeOutcomeUnchanged CategoryChangeOutcome = "unchanged"
+)
+
+// Valid indicates whether the value is a known member of the CategoryChangeOutcome enum.
+func (e CategoryChangeOutcome) Valid() bool {
+	switch e {
+	case CategoryChangeOutcomeMerged:
+		return true
+	case CategoryChangeOutcomeRemoved:
+		return true
+	case CategoryChangeOutcomeRenamed:
+		return true
+	case CategoryChangeOutcomeUnchanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CategoryDeletionOutcome.
+const (
+	CategoryDeletionOutcomeDeleted   CategoryDeletionOutcome = "deleted"
+	CategoryDeletionOutcomePreview   CategoryDeletionOutcome = "preview"
+	CategoryDeletionOutcomeUnchanged CategoryDeletionOutcome = "unchanged"
+)
+
+// Valid indicates whether the value is a known member of the CategoryDeletionOutcome enum.
+func (e CategoryDeletionOutcome) Valid() bool {
+	switch e {
+	case CategoryDeletionOutcomeDeleted:
+		return true
+	case CategoryDeletionOutcomePreview:
+		return true
+	case CategoryDeletionOutcomeUnchanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreatedInviteKind.
 const (
 	CreatedInviteKindHousehold CreatedInviteKind = "household"
@@ -94,25 +139,25 @@ func (e InviteRequestKind) Valid() bool {
 
 // Defines values for MatchedNameOutcome.
 const (
-	AlreadyBought MatchedNameOutcome = "already_bought"
-	Ambiguous     MatchedNameOutcome = "ambiguous"
-	Checked       MatchedNameOutcome = "checked"
-	NotFound      MatchedNameOutcome = "not_found"
-	Removed       MatchedNameOutcome = "removed"
+	MatchedNameOutcomeAlreadyBought MatchedNameOutcome = "already_bought"
+	MatchedNameOutcomeAmbiguous     MatchedNameOutcome = "ambiguous"
+	MatchedNameOutcomeChecked       MatchedNameOutcome = "checked"
+	MatchedNameOutcomeNotFound      MatchedNameOutcome = "not_found"
+	MatchedNameOutcomeRemoved       MatchedNameOutcome = "removed"
 )
 
 // Valid indicates whether the value is a known member of the MatchedNameOutcome enum.
 func (e MatchedNameOutcome) Valid() bool {
 	switch e {
-	case AlreadyBought:
+	case MatchedNameOutcomeAlreadyBought:
 		return true
-	case Ambiguous:
+	case MatchedNameOutcomeAmbiguous:
 		return true
-	case Checked:
+	case MatchedNameOutcomeChecked:
 		return true
-	case NotFound:
+	case MatchedNameOutcomeNotFound:
 		return true
-	case Removed:
+	case MatchedNameOutcomeRemoved:
 		return true
 	default:
 		return false
@@ -203,6 +248,27 @@ func (e OperationType) Valid() bool {
 	}
 }
 
+// Defines values for SavedCategoryOutcome.
+const (
+	SavedCategoryOutcomeCreated   SavedCategoryOutcome = "created"
+	SavedCategoryOutcomeExtended  SavedCategoryOutcome = "extended"
+	SavedCategoryOutcomeUnchanged SavedCategoryOutcome = "unchanged"
+)
+
+// Valid indicates whether the value is a known member of the SavedCategoryOutcome enum.
+func (e SavedCategoryOutcome) Valid() bool {
+	switch e {
+	case SavedCategoryOutcomeCreated:
+		return true
+	case SavedCategoryOutcomeExtended:
+		return true
+	case SavedCategoryOutcomeUnchanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // AddedItem defines model for AddedItem.
 type AddedItem struct {
 	Before  *ListedItem      `json:"before,omitempty"`
@@ -226,6 +292,29 @@ type Category struct {
 	Name     string `json:"name"`
 }
 
+// CategoryChange defines model for CategoryChange.
+type CategoryChange struct {
+	Category *Category             `json:"category,omitempty"`
+	Outcome  CategoryChangeOutcome `json:"outcome"`
+}
+
+// CategoryChangeOutcome defines model for CategoryChange.Outcome.
+type CategoryChangeOutcome string
+
+// CategoryDeletion defines model for CategoryDeletion.
+type CategoryDeletion struct {
+	// Bought Bought items; they keep their history without a category.
+	Bought   int       `json:"bought"`
+	Category *Category `json:"category,omitempty"`
+
+	// Open Open items of the category that the caller can see. They get no category.
+	Open    int                     `json:"open"`
+	Outcome CategoryDeletionOutcome `json:"outcome"`
+}
+
+// CategoryDeletionOutcome defines model for CategoryDeletion.Outcome.
+type CategoryDeletionOutcome string
+
 // CategoryList defines model for CategoryList.
 type CategoryList struct {
 	Categories []Category `json:"categories"`
@@ -243,6 +332,14 @@ type CreatedInvite struct {
 
 // CreatedInviteKind defines model for CreatedInvite.Kind.
 type CreatedInviteKind string
+
+// DeleteCategoryRequest defines model for DeleteCategoryRequest.
+type DeleteCategoryRequest struct {
+	Category string `json:"category"`
+
+	// Confirm Delete for real. Without it the call only previews.
+	Confirm *bool `json:"confirm,omitempty"`
+}
 
 // Error defines model for Error.
 type Error struct {
@@ -396,6 +493,12 @@ type MemberList struct {
 	Members []Member `json:"members"`
 }
 
+// MergeCategoriesRequest defines model for MergeCategoriesRequest.
+type MergeCategoriesRequest struct {
+	From string `json:"from"`
+	Into string `json:"into"`
+}
+
 // Operation defines model for Operation.
 type Operation struct {
 	// Category For clear, only the bought items of this category; default all.
@@ -445,6 +548,42 @@ type RedeemRequest struct {
 	Code string `json:"code"`
 }
 
+// RemoveCategoryNameRequest defines model for RemoveCategoryNameRequest.
+type RemoveCategoryNameRequest struct {
+	Category string `json:"category"`
+	Name     string `json:"name"`
+}
+
+// RenameCategoryRequest defines model for RenameCategoryRequest.
+type RenameCategoryRequest struct {
+	// Category A name
+	Category string `json:"category"`
+	From     string `json:"from"`
+
+	// Language The language of the name; default is the caller's.
+	Language *string `json:"language,omitempty"`
+	To       string  `json:"to"`
+}
+
+// SaveCategoryRequest defines model for SaveCategoryRequest.
+type SaveCategoryRequest struct {
+	// Category An existing category to add the names to; empty creates one.
+	Category *string `json:"category,omitempty"`
+
+	// Names Language tag to names; the first name of a language is its display name.
+	Names map[string][]string `json:"names"`
+}
+
+// SavedCategory defines model for SavedCategory.
+type SavedCategory struct {
+	Added    *[]string            `json:"added,omitempty"`
+	Category *Category            `json:"category,omitempty"`
+	Outcome  SavedCategoryOutcome `json:"outcome"`
+}
+
+// SavedCategoryOutcome defines model for SavedCategory.Outcome.
+type SavedCategoryOutcome string
+
 // SyncRequest defines model for SyncRequest.
 type SyncRequest struct {
 	// Operations 1 to 100, applied in order.
@@ -489,6 +628,21 @@ type SyncParams struct {
 	Language *string `form:"language,omitempty" json:"language,omitempty"`
 }
 
+// DeleteCategoryJSONRequestBody defines body for DeleteCategory for application/json ContentType.
+type DeleteCategoryJSONRequestBody = DeleteCategoryRequest
+
+// MergeCategoriesJSONRequestBody defines body for MergeCategories for application/json ContentType.
+type MergeCategoriesJSONRequestBody = MergeCategoriesRequest
+
+// RemoveCategoryNameJSONRequestBody defines body for RemoveCategoryName for application/json ContentType.
+type RemoveCategoryNameJSONRequestBody = RemoveCategoryNameRequest
+
+// RenameCategoryJSONRequestBody defines body for RenameCategory for application/json ContentType.
+type RenameCategoryJSONRequestBody = RenameCategoryRequest
+
+// SaveCategoryJSONRequestBody defines body for SaveCategory for application/json ContentType.
+type SaveCategoryJSONRequestBody = SaveCategoryRequest
+
 // CreateInviteJSONRequestBody defines body for CreateInvite for application/json ContentType.
 type CreateInviteJSONRequestBody = InviteRequest
 
@@ -506,6 +660,21 @@ type ServerInterface interface {
 	// GetCategories The known categories
 	// (GET /api/v1/categories)
 	GetCategories(w http.ResponseWriter, r *http.Request, params GetCategoriesParams)
+	// DeleteCategory Delete a category
+	// (POST /api/v1/categories/delete)
+	DeleteCategory(w http.ResponseWriter, r *http.Request)
+	// MergeCategories Merge a category into another
+	// (POST /api/v1/categories/merge)
+	MergeCategories(w http.ResponseWriter, r *http.Request)
+	// RemoveCategoryName Remove a name or alias from a category
+	// (POST /api/v1/categories/remove-name)
+	RemoveCategoryName(w http.ResponseWriter, r *http.Request)
+	// RenameCategory Rename one name of a category
+	// (POST /api/v1/categories/rename)
+	RenameCategory(w http.ResponseWriter, r *http.Request)
+	// SaveCategory Create a category or add names to one
+	// (POST /api/v1/categories/save)
+	SaveCategory(w http.ResponseWriter, r *http.Request)
 	// DeleteHousehold Delete the household with everything in it (owner only)
 	// (DELETE /api/v1/household)
 	DeleteHousehold(w http.ResponseWriter, r *http.Request, params DeleteHouseholdParams)
@@ -574,6 +743,76 @@ func (siw *ServerInterfaceWrapper) GetCategories(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCategories(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCategory operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCategory(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCategory(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MergeCategories operation middleware
+func (siw *ServerInterfaceWrapper) MergeCategories(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MergeCategories(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveCategoryName operation middleware
+func (siw *ServerInterfaceWrapper) RemoveCategoryName(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveCategoryName(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameCategory operation middleware
+func (siw *ServerInterfaceWrapper) RenameCategory(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameCategory(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveCategory operation middleware
+func (siw *ServerInterfaceWrapper) SaveCategory(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveCategory(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -979,6 +1218,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/list", wrapper.GetList)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/categories", wrapper.GetCategories)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/save", wrapper.SaveCategory)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/rename", wrapper.RenameCategory)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/remove-name", wrapper.RemoveCategoryName)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/delete", wrapper.DeleteCategory)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/merge", wrapper.MergeCategories)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sync", wrapper.Sync)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me", wrapper.GetMe)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/me", wrapper.UpdateMe)
@@ -1062,6 +1306,396 @@ func (response GetCategories403JSONResponse) VisitGetCategoriesResponse(w http.R
 type GetCategories500JSONResponse Error
 
 func (response GetCategories500JSONResponse) VisitGetCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCategoryRequestObject struct {
+	Body *DeleteCategoryJSONRequestBody
+}
+
+type DeleteCategoryResponseObject interface {
+	VisitDeleteCategoryResponse(w http.ResponseWriter) error
+}
+
+type DeleteCategory200JSONResponse CategoryDeletion
+
+func (response DeleteCategory200JSONResponse) VisitDeleteCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCategory400JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteCategory400JSONResponse) VisitDeleteCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCategory401JSONResponse Error
+
+func (response DeleteCategory401JSONResponse) VisitDeleteCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCategory403JSONResponse Error
+
+func (response DeleteCategory403JSONResponse) VisitDeleteCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCategory500JSONResponse Error
+
+func (response DeleteCategory500JSONResponse) VisitDeleteCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeCategoriesRequestObject struct {
+	Body *MergeCategoriesJSONRequestBody
+}
+
+type MergeCategoriesResponseObject interface {
+	VisitMergeCategoriesResponse(w http.ResponseWriter) error
+}
+
+type MergeCategories200JSONResponse CategoryChange
+
+func (response MergeCategories200JSONResponse) VisitMergeCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeCategories400JSONResponse struct{ ErrorJSONResponse }
+
+func (response MergeCategories400JSONResponse) VisitMergeCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeCategories401JSONResponse Error
+
+func (response MergeCategories401JSONResponse) VisitMergeCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeCategories403JSONResponse Error
+
+func (response MergeCategories403JSONResponse) VisitMergeCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeCategories500JSONResponse Error
+
+func (response MergeCategories500JSONResponse) VisitMergeCategoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveCategoryNameRequestObject struct {
+	Body *RemoveCategoryNameJSONRequestBody
+}
+
+type RemoveCategoryNameResponseObject interface {
+	VisitRemoveCategoryNameResponse(w http.ResponseWriter) error
+}
+
+type RemoveCategoryName200JSONResponse CategoryChange
+
+func (response RemoveCategoryName200JSONResponse) VisitRemoveCategoryNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveCategoryName400JSONResponse struct{ ErrorJSONResponse }
+
+func (response RemoveCategoryName400JSONResponse) VisitRemoveCategoryNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveCategoryName401JSONResponse Error
+
+func (response RemoveCategoryName401JSONResponse) VisitRemoveCategoryNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveCategoryName403JSONResponse Error
+
+func (response RemoveCategoryName403JSONResponse) VisitRemoveCategoryNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveCategoryName500JSONResponse Error
+
+func (response RemoveCategoryName500JSONResponse) VisitRemoveCategoryNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameCategoryRequestObject struct {
+	Body *RenameCategoryJSONRequestBody
+}
+
+type RenameCategoryResponseObject interface {
+	VisitRenameCategoryResponse(w http.ResponseWriter) error
+}
+
+type RenameCategory200JSONResponse CategoryChange
+
+func (response RenameCategory200JSONResponse) VisitRenameCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameCategory400JSONResponse struct{ ErrorJSONResponse }
+
+func (response RenameCategory400JSONResponse) VisitRenameCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameCategory401JSONResponse Error
+
+func (response RenameCategory401JSONResponse) VisitRenameCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameCategory403JSONResponse Error
+
+func (response RenameCategory403JSONResponse) VisitRenameCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameCategory500JSONResponse Error
+
+func (response RenameCategory500JSONResponse) VisitRenameCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategoryRequestObject struct {
+	Body *SaveCategoryJSONRequestBody
+}
+
+type SaveCategoryResponseObject interface {
+	VisitSaveCategoryResponse(w http.ResponseWriter) error
+}
+
+type SaveCategory200JSONResponse SavedCategory
+
+func (response SaveCategory200JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SaveCategory400JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory401JSONResponse Error
+
+func (response SaveCategory401JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory403JSONResponse Error
+
+func (response SaveCategory403JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory500JSONResponse Error
+
+func (response SaveCategory500JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -1860,6 +2494,21 @@ type StrictServerInterface interface {
 	// GetCategories The known categories
 	// (GET /api/v1/categories)
 	GetCategories(ctx context.Context, request GetCategoriesRequestObject) (GetCategoriesResponseObject, error)
+	// DeleteCategory Delete a category
+	// (POST /api/v1/categories/delete)
+	DeleteCategory(ctx context.Context, request DeleteCategoryRequestObject) (DeleteCategoryResponseObject, error)
+	// MergeCategories Merge a category into another
+	// (POST /api/v1/categories/merge)
+	MergeCategories(ctx context.Context, request MergeCategoriesRequestObject) (MergeCategoriesResponseObject, error)
+	// RemoveCategoryName Remove a name or alias from a category
+	// (POST /api/v1/categories/remove-name)
+	RemoveCategoryName(ctx context.Context, request RemoveCategoryNameRequestObject) (RemoveCategoryNameResponseObject, error)
+	// RenameCategory Rename one name of a category
+	// (POST /api/v1/categories/rename)
+	RenameCategory(ctx context.Context, request RenameCategoryRequestObject) (RenameCategoryResponseObject, error)
+	// SaveCategory Create a category or add names to one
+	// (POST /api/v1/categories/save)
+	SaveCategory(ctx context.Context, request SaveCategoryRequestObject) (SaveCategoryResponseObject, error)
 	// DeleteHousehold Delete the household with everything in it (owner only)
 	// (DELETE /api/v1/household)
 	DeleteHousehold(ctx context.Context, request DeleteHouseholdRequestObject) (DeleteHouseholdResponseObject, error)
@@ -1956,6 +2605,161 @@ func (sh *strictHandler) GetCategories(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCategoriesResponseObject); ok {
 		if err := validResponse.VisitGetCategoriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteCategory operation middleware
+func (sh *strictHandler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
+	var request DeleteCategoryRequestObject
+
+	var body DeleteCategoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteCategory(ctx, request.(DeleteCategoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteCategory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteCategoryResponseObject); ok {
+		if err := validResponse.VisitDeleteCategoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MergeCategories operation middleware
+func (sh *strictHandler) MergeCategories(w http.ResponseWriter, r *http.Request) {
+	var request MergeCategoriesRequestObject
+
+	var body MergeCategoriesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MergeCategories(ctx, request.(MergeCategoriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MergeCategories")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MergeCategoriesResponseObject); ok {
+		if err := validResponse.VisitMergeCategoriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveCategoryName operation middleware
+func (sh *strictHandler) RemoveCategoryName(w http.ResponseWriter, r *http.Request) {
+	var request RemoveCategoryNameRequestObject
+
+	var body RemoveCategoryNameJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveCategoryName(ctx, request.(RemoveCategoryNameRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveCategoryName")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveCategoryNameResponseObject); ok {
+		if err := validResponse.VisitRemoveCategoryNameResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameCategory operation middleware
+func (sh *strictHandler) RenameCategory(w http.ResponseWriter, r *http.Request) {
+	var request RenameCategoryRequestObject
+
+	var body RenameCategoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RenameCategory(ctx, request.(RenameCategoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameCategory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameCategoryResponseObject); ok {
+		if err := validResponse.VisitRenameCategoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveCategory operation middleware
+func (sh *strictHandler) SaveCategory(w http.ResponseWriter, r *http.Request) {
+	var request SaveCategoryRequestObject
+
+	var body SaveCategoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveCategory(ctx, request.(SaveCategoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveCategory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveCategoryResponseObject); ok {
+		if err := validResponse.VisitSaveCategoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

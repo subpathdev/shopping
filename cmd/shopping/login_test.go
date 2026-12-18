@@ -379,3 +379,64 @@ func TestConfigNeedsTheLoginSettings(t *testing.T) {
 		}
 	}
 }
+
+// Two members work on one list while offline and replay their queues, some of
+// them twice (a lost response): the list is the same, and private items stay private.
+func TestTwoWritersReplayQueues(t *testing.T) {
+	l := newLab(t, nil)
+	jan, jessi := l.browser("sub-jan"), l.browser("sub-jessi")
+	jan.signIn("/")
+	jessi.signIn("/")
+	_, inv := jan.do("POST", "/api/v1/invites", `{"kind":"join"}`, nil)
+	jessi.do("POST", "/api/v1/invites/redeem", `{"code":"`+jsonField(t, inv, "code").(string)+`"}`, nil)
+
+	jan.do("POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk","quantity":"1"}]}]}`, nil)
+	jessi.do("POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk"}]}]}`, nil) // an id of her own queue
+
+	// Offline queues: both change the milk, Jessi also ticks bread that Jan removes meanwhile.
+	janQueue := `{"operations":[
+	  {"id":"op-000010","type":"add","items":[{"name":"milk","quantity":"2"},{"name":"gift for Jessi","private":true}]},
+	  {"id":"op-000011","type":"add","items":[{"name":"bread"}]}]}`
+	jessiQueue := `{"operations":[
+	  {"id":"op-000020","type":"add","items":[{"name":"milk","quantity":"3"},{"name":"surprise","private":true}]},
+	  {"id":"op-000021","type":"check","names":["bread"]}]}`
+	janRemove := `{"operations":[{"id":"op-000012","type":"remove","names":["bread"]}]}`
+
+	jan.do("POST", "/api/v1/sync", janQueue, nil)
+	jan.do("POST", "/api/v1/sync", janRemove, nil)
+	_, first := jessi.do("POST", "/api/v1/sync", jessiQueue, nil) // her tick of bread meets a removed item
+	if !strings.Contains(first, "not_found") && !strings.Contains(first, "rejected") && strings.Contains(first, `"bread"`) && strings.Contains(first, "bought_by") {
+		t.Errorf("a tick on a removed item must not resurrect it: %s", first)
+	}
+
+	snapshot := func(b *browser) string {
+		_, body := b.do("GET", "/api/v1/list?include_bought=true", "", nil)
+		return body
+	}
+	beforeJan, beforeJessi := snapshot(jan), snapshot(jessi)
+	// The responses were lost: both replay everything.
+	jan.do("POST", "/api/v1/sync", janQueue, nil)
+	jan.do("POST", "/api/v1/sync", janRemove, nil)
+	jessi.do("POST", "/api/v1/sync", jessiQueue, nil)
+	if got := snapshot(jan); got != beforeJan {
+		t.Errorf("jan's list changed by a replay:\n%s\n%s", beforeJan, got)
+	}
+	if got := snapshot(jessi); got != beforeJessi {
+		t.Errorf("jessi's list changed by a replay:\n%s\n%s", beforeJessi, got)
+	}
+	// Later wins for the quantity, one milk only.
+	if strings.Count(beforeJan, `"name":"milk"`) != 1 || !strings.Contains(beforeJan, `"quantity":"3"`) {
+		t.Errorf("milk: %s", beforeJan)
+	}
+	// Private items never cross over, in either direction.
+	if strings.Contains(beforeJessi, "gift for Jessi") || strings.Contains(beforeJan, "surprise") {
+		t.Errorf("a private item leaked:\njan %s\njessi %s", beforeJan, beforeJessi)
+	}
+	if !strings.Contains(beforeJan, "gift for Jessi") || !strings.Contains(beforeJessi, "surprise") {
+		t.Errorf("a member lost its own private item:\njan %s\njessi %s", beforeJan, beforeJessi)
+	}
+	// The removed bread did not come back.
+	if strings.Contains(beforeJan, "bread") {
+		t.Errorf("bread is back: %s", beforeJan)
+	}
+}

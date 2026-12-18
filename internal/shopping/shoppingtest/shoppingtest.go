@@ -174,10 +174,11 @@ func (m *Memory) update(ctx context.Context, id shopping.OpID, change func(shopp
 		}
 		cats = append(cats, c)
 	}
+	merges := shopping.Merges(next)
 	items := make([]shopping.Item, 0, len(m.items))
 	for _, it := range m.items {
 		if (!it.IsOpen() && !it.IsBought()) || hidden(it, me) {
-			items = append(items, it) // history and what others keep private stay
+			items = append(items, followCategory(it, cats, merges)) // history and what others keep private stay
 		}
 	}
 	for _, it := range next.Items() {
@@ -268,4 +269,28 @@ func mustLang(s string) shopping.Language {
 		panic(err)
 	}
 	return l
+}
+
+// followCategory moves an item the change did not see into the category its
+// own was merged into, or drops the category if that was deleted.
+func followCategory(it shopping.Item, cats []shopping.Category, merges map[int64]int64) shopping.Item {
+	cur := it.Category()
+	if cur.IsZero() {
+		return it
+	}
+	for _, c := range cats {
+		if c.ID() == cur {
+			return it
+		}
+	}
+	to, _ := shopping.ParseCategoryID(merges[cur.Int64()]) // zero if it was deleted
+	rec := shopping.ItemRecord{
+		ID: it.ID(), Name: it.Name(), Quantity: it.Quantity(), Category: to, BuyOn: it.BuyOn(),
+		Status: it.Status(), AddedAt: it.AddedAt(), BoughtAt: it.BoughtAt(), ArchivedAt: it.ArchivedAt(),
+		AddedBy: it.AddedBy(), BoughtBy: it.BoughtBy(), Private: it.Private(),
+	}
+	if moved, err := shopping.RestoreItem(rec); err == nil {
+		return moved
+	}
+	return it
 }

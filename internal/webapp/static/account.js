@@ -5,14 +5,14 @@ const J = { 'Content-Type': 'application/json' };
 
 const TEXT = {
   de: {
-    account: 'Konto', signIn: 'Anmelden', signOut: 'Abmelden', signInFirst: 'Bitte anmelden.', noHousehold: 'Du bist noch in keinem Haushalt. Öffne einen Einladungslink.',
+    categories: 'Kategorien verwalten', account: 'Konto', signIn: 'Anmelden', signOut: 'Abmelden', signInFirst: 'Bitte anmelden.', noHousehold: 'Du bist noch in keinem Haushalt. Öffne einen Einladungslink.',
     members: 'Mitglieder', you: 'du', owner: 'Besitzer', remove: 'Entfernen', confirmRemove: (n) => `${n} entfernen? Die privaten Artikel dieser Person werden gelöscht.`,
     invites: 'Einladungen', invite: 'Mitglied einladen', inviteHousehold: 'Neuen Haushalt einladen', revoke: 'Zurückziehen', expires: 'gültig bis', copy: 'Link kopieren',
     link: 'Einladungslink (wird nur jetzt angezeigt)', language: 'Sprache', household: 'Haushalt', deleteHousehold: 'Haushalt löschen',
     confirmDelete: 'Den ganzen Haushalt mit allen Artikeln und Mitgliedern löschen? Das geht nicht rückgängig.', close: 'Schließen', joined: 'Willkommen im Haushalt.', badInvite: 'Der Einladungslink gilt nicht (mehr).', failed: 'Das hat nicht geklappt.',
   },
   en: {
-    account: 'Account', signIn: 'Sign in', signOut: 'Sign out', signInFirst: 'Please sign in.', noHousehold: 'You are not in a household yet. Open an invite link.',
+    categories: 'Manage categories', account: 'Account', signIn: 'Sign in', signOut: 'Sign out', signInFirst: 'Please sign in.', noHousehold: 'You are not in a household yet. Open an invite link.',
     members: 'Members', you: 'you', owner: 'owner', remove: 'Remove', confirmRemove: (n) => `Remove ${n}? Their private items are deleted.`,
     invites: 'Invites', invite: 'Invite a member', inviteHousehold: 'Invite to a new household', revoke: 'Revoke', expires: 'valid until', copy: 'Copy link',
     link: 'Invite link (shown only now)', language: 'Language', household: 'Household', deleteHousehold: 'Delete household',
@@ -44,7 +44,7 @@ export async function redeem(code, lang) {
   return { message: r.ok ? t.joined : t.badInvite, ok: r.ok };
 }
 
-export function accountScreen(lang, { onLanguage, onGone }) {
+export function accountScreen(lang, { onLanguage, onGone, onCategories }) {
   const t = TEXT[lang];
   const dlg = document.createElement('dialog');
   dlg.id = 'account';
@@ -67,6 +67,7 @@ export function accountScreen(lang, { onLanguage, onGone }) {
     const lab = e('label', t.language + ' '); lab.append(lng);
     dlg.append(lab);
 
+    dlg.append(button(t.categories, () => { dlg.close(); onCategories(); }));
     const ms = await call('GET', '/api/v1/members');
     dlg.append(e('h3', t.members));
     const ul = e('ul');

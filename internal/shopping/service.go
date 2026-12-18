@@ -47,6 +47,14 @@ type Service interface {
 	Categories(ctx context.Context, l Language) ([]CategoryView, error)
 	// SaveCategory creates a category or adds names to one.
 	SaveCategory(ctx context.Context, s SaveCategory) (SavedCategory, error)
+	// RenameCategory replaces one name of a category in one language.
+	RenameCategory(ctx context.Context, r RenameCategory) (CategoryChange, error)
+	// RemoveCategoryName removes one name; the last name cannot go.
+	RemoveCategoryName(ctx context.Context, r RemoveCategoryName) (CategoryChange, error)
+	// DeleteCategory deletes a category after a preview with confirm set.
+	DeleteCategory(ctx context.Context, d DeleteCategory) (CategoryDeletion, error)
+	// MergeCategories moves the items and names of one category into another.
+	MergeCategories(ctx context.Context, m MergeCategories) (CategoryChange, error)
 	// Check marks the open items the names mean as bought.
 	Check(ctx context.Context, m ByName) (MatchResult, error)
 	// Update changes fields of the open items the names mean.

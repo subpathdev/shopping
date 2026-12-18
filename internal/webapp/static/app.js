@@ -2,10 +2,12 @@ import {
   badOperation, categoriesFromWire, emptyList, fromWire, inTab, limit, MAX_OPS, neighbour, newOp, settle, shown, tabs, today,
   TODAY, unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './state.js';
+import { categoryScreen } from './categories.js';
 import { accountScreen, inviteCode, loginURL, redeem } from './account.js';
 
 const STORE = 'shopping.v2';
 const TAB_STORE = 'shopping.tab';
+const POLL_MS = 30000;
 const RETRY_MS = [3000, 10000, 30000, 60000];
 // German unless the phone says English; the server falls back to its own
 // default (de) for a language it has no category names in.
@@ -392,6 +394,8 @@ $('status').addEventListener('click', () => {
 });
 window.addEventListener('online', () => { retry = 0; sync(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+// Other members change the same list: while the app is open and visible, ask now and then.
+setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine && !needsLogin) sync(); }, POLL_MS);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it, only not offline from cold */ });
@@ -405,7 +409,8 @@ if (LANG === 'en') {
   $('quantity').placeholder = 'Quantity';
   $('toggle').setAttribute('aria-label', 'More');
 }
-const account = accountScreen(LANG, { onLanguage: () => { loadCategories().then(() => { save(); render(); }); }, onGone: () => { state = { server: emptyList(), categories: [], queue: [], synced: false }; localStorage.removeItem(STORE); location.href = '/'; } });
+const cats = categoryScreen(LANG, { onChange: () => { loadCategories().then(() => { save(); sync(); }); } });
+const account = accountScreen(LANG, { onCategories: () => cats.open(), onLanguage: () => { loadCategories().then(() => { save(); render(); }); }, onGone: () => { state = { server: emptyList(), categories: [], queue: [], synced: false }; localStorage.removeItem(STORE); location.href = '/'; } });
 $('account-open').textContent = '👤';
 $('account-open').setAttribute('aria-label', TEXT.account);
 $('account-open').addEventListener('click', () => account.open());

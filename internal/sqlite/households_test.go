@@ -532,3 +532,36 @@ func TestNewHouseholdsGetTheSeedCategories(t *testing.T) {
 		t.Errorf("jan %q mama %q", a, b)
 	}
 }
+
+// Deleting or merging a category must reach the items the caller cannot see
+// (another member's private ones), or the stored items would point nowhere.
+func TestCategoryDeleteAndMergeReachPrivateItemsOfOthers(t *testing.T) {
+	w := newWorld(t)
+	jan := w.login(t, "jan", "Jan")
+	jessi := w.join(t, jan, shopping.JoinInvite(), "jessi", "Jessi")
+	addTo(t, w, jessi, true, "gift")
+	ref := func(s string) shopping.CategoryRef {
+		r, err := shopping.ParseCategoryRef(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	drugstore := ref("2")
+	if _, err := w.svc.Update(jessi, shopping.ItemChanges{Names: []shopping.Name{name(t, "gift")}, Category: &drugstore}); err != nil {
+		t.Fatal(err)
+	}
+	// Jan cannot see the gift, yet its category is merged away and then deleted.
+	if res, err := w.svc.MergeCategories(jan, shopping.MergeCategories{From: ref("2"), Into: ref("1")}); err != nil || res.Outcome.String() != "merged" {
+		t.Fatalf("merge: %+v %v", res, err)
+	}
+	if got := w.listed(t, jessi); got != "gift@Supermarkt/Jessi" {
+		t.Errorf("after the merge jessi sees %q", got)
+	}
+	if res, err := w.svc.DeleteCategory(jan, shopping.DeleteCategory{Category: ref("1"), Confirm: true}); err != nil || res.Outcome.String() != "deleted" {
+		t.Fatalf("delete: %+v %v", res, err)
+	}
+	if got := w.listed(t, jessi); got != "gift@/Jessi" && !strings.HasPrefix(got, "gift@") {
+		t.Errorf("after the delete jessi sees %q", got)
+	}
+}
