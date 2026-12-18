@@ -454,6 +454,91 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Delete a category. Call it without confirm first: nothing is deleted and the answer says how many open and bought items are in it. Tell the person, and call again with confirm=true only after they agree. Open items then have no category; bought items keep their history without one.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "The category: a name, alias or ID.",
+          "type": "string"
+        },
+        "confirm": {
+          "description": "Set to true to delete. Without it nothing changes and the answer says how many items are affected.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category"
+      ],
+      "type": "object"
+    },
+    "name": "delete_category",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bought": {
+          "description": "Bought items in it; they keep their history without a category.",
+          "type": "integer"
+        },
+        "category": {
+          "additionalProperties": false,
+          "description": "The category that was or would be deleted.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "open": {
+          "description": "Open items in it that the caller sees; they get no category.",
+          "type": "integer"
+        },
+        "outcome": {
+          "description": "preview (nothing deleted), deleted or unchanged (it was gone already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "open",
+        "bought"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
@@ -696,6 +781,158 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
+    "description": "Merge the category from into the category into: its items and names move over and it is deleted. Repeating the call changes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "The category whose items and names move; it is deleted.",
+          "type": "string"
+        },
+        "into": {
+          "description": "The category that receives them.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "into"
+      ],
+      "type": "object"
+    },
+    "name": "merge_categories",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "additionalProperties": false,
+          "description": "The category as it is now.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "outcome": {
+          "description": "renamed, removed, merged or unchanged (it was done already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Remove a name or alias from a category. The last name of a category, and the last name in the household's language, cannot be removed; delete the category instead.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "The category: a name, alias or ID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name or alias to remove. The last name of a category cannot be removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "remove_category_name",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "additionalProperties": false,
+          "description": "The category as it is now.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "outcome": {
+          "description": "renamed, removed, merged or unchanged (it was done already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
     "description": "Delete items from the shopping list, open or bought, several names in one call; the names match as in check_items. Ambiguous or unknown names are reported and change nothing; the others still apply.",
     "inputSchema": {
       "additionalProperties": false,
@@ -838,6 +1075,91 @@
       "required": [
         "results",
         "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Rename one name or alias of a category in one language (language empty: yours). A name that belongs to another category is refused; repeating the call changes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "The category: a name, alias or ID.",
+          "type": "string"
+        },
+        "from": {
+          "description": "The existing name or alias.",
+          "type": "string"
+        },
+        "language": {
+          "description": "The language of the name (de, en …). Empty: the caller's language.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The new name. A name that belongs to another category is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "name": "rename_category",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "additionalProperties": false,
+          "description": "The category as it is now.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "outcome": {
+          "description": "renamed, removed, merged or unchanged (it was done already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
       ],
       "type": "object"
     }

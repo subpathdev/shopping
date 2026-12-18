@@ -44,6 +44,22 @@ func (r *recordingShopping) Categories(_ context.Context, l shopping.Language) (
 	return nil, nil
 }
 
+func (r *recordingShopping) RenameCategory(context.Context, shopping.RenameCategory) (shopping.CategoryChange, error) {
+	return shopping.CategoryChange{}, nil
+}
+
+func (r *recordingShopping) RemoveCategoryName(context.Context, shopping.RemoveCategoryName) (shopping.CategoryChange, error) {
+	return shopping.CategoryChange{}, nil
+}
+
+func (r *recordingShopping) DeleteCategory(context.Context, shopping.DeleteCategory) (shopping.CategoryDeletion, error) {
+	return shopping.CategoryDeletion{}, nil
+}
+
+func (r *recordingShopping) MergeCategories(context.Context, shopping.MergeCategories) (shopping.CategoryChange, error) {
+	return shopping.CategoryChange{}, nil
+}
+
 func (r *recordingShopping) SaveCategory(_ context.Context, s shopping.SaveCategory) (shopping.SavedCategory, error) {
 	r.saved = s
 	return shopping.SavedCategory{}, nil
@@ -328,14 +344,18 @@ func (failing) Update(context.Context, func(shopping.Shop) (shopping.Shop, error
 
 func TestToolAnnotationsAndErrors(t *testing.T) {
 	want := map[string]struct{ readOnly, destructive, idempotent bool }{
-		"add_items":       {idempotent: true},
-		"list_items":      {readOnly: true, idempotent: true},
-		"list_categories": {readOnly: true, idempotent: true},
-		"save_category":   {idempotent: true},
-		"check_items":     {idempotent: true},
-		"update_items":    {idempotent: true},
-		"remove_items":    {destructive: true},
-		"clear_bought":    {idempotent: true},
+		"add_items":            {idempotent: true},
+		"list_items":           {readOnly: true, idempotent: true},
+		"list_categories":      {readOnly: true, idempotent: true},
+		"save_category":        {idempotent: true},
+		"rename_category":      {idempotent: true},
+		"remove_category_name": {destructive: true},
+		"delete_category":      {destructive: true},
+		"merge_categories":     {destructive: true},
+		"check_items":          {idempotent: true},
+		"update_items":         {idempotent: true},
+		"remove_items":         {destructive: true},
+		"clear_bought":         {idempotent: true},
 	}
 	ctx := shoppingtest.Context(context.Background())
 	ct, st := mcp.NewInMemoryTransports()

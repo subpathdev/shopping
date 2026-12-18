@@ -2,6 +2,7 @@ package shopping
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -27,6 +28,24 @@ type shop struct {
 	cats    []category
 	items   []item
 	members []Member
+	// merged says where the items of a category that was merged away go,
+	// including the ones this member cannot see; the adapter applies it.
+	merged map[CategoryID]CategoryID
+}
+
+// Merges returns the categories a change merged away and where their items
+// went, for adapters that store items the caller cannot see. A category that
+// was deleted, not merged, is not in it: its items lose the category.
+func Merges(sh Shop) map[int64]int64 {
+	v, ok := sh.(shop)
+	if !ok {
+		return nil
+	}
+	out := make(map[int64]int64, len(v.merged))
+	for from, into := range v.merged {
+		out[from.Int64()] = into.Int64()
+	}
+	return out
 }
 
 func (s shop) Members() []Member { return slices.Clone(s.members) }
@@ -135,7 +154,7 @@ func (s shop) checkSize() error {
 // asShop returns sh as the implementation the rules work on.
 func asShop(sh Shop) shop {
 	if v, ok := sh.(shop); ok {
-		return shop{cats: slices.Clone(v.cats), items: slices.Clone(v.items), members: slices.Clone(v.members)}
+		return shop{cats: slices.Clone(v.cats), items: slices.Clone(v.items), members: slices.Clone(v.members), merged: maps.Clone(v.merged)}
 	}
 	out := shop{members: sh.Members()}
 	for _, c := range sh.Categories() {

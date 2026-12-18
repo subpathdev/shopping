@@ -68,6 +68,14 @@ func (s *Server) MCP() *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: "save_category", InputSchema: saveCategorySchema(), Annotations: edits.annotations(),
 		Description: "Create a shop category, or add names to one. names maps a language tag (de, en …) to names; the first name of a language is its display name, the others are aliases (a shop brand is an alias). " +
 			"Without category a new category is created; with category (a name, alias or ID) the names, aliases or a language are added to that one. A name that already belongs to another category is refused. This is the only way a category comes into being."}, s.saveCategory)
+	mcp.AddTool(srv, &mcp.Tool{Name: "rename_category", Annotations: edits.annotations(),
+		Description: "Rename one name or alias of a category in one language (language empty: yours). A name that belongs to another category is refused; repeating the call changes nothing."}, s.renameCategory)
+	mcp.AddTool(srv, &mcp.Tool{Name: "remove_category_name", Annotations: replaces.annotations(),
+		Description: "Remove a name or alias from a category. The last name of a category, and the last name in the household's language, cannot be removed; delete the category instead."}, s.removeCategoryName)
+	mcp.AddTool(srv, &mcp.Tool{Name: "delete_category", Annotations: replaces.annotations(),
+		Description: "Delete a category. Call it without confirm first: nothing is deleted and the answer says how many open and bought items are in it. Tell the person, and call again with confirm=true only after they agree. Open items then have no category; bought items keep their history without one."}, s.deleteCategory)
+	mcp.AddTool(srv, &mcp.Tool{Name: "merge_categories", Annotations: replaces.annotations(),
+		Description: "Merge the category from into the category into: its items and names move over and it is deleted. Repeating the call changes nothing."}, s.mergeCategories)
 	mcp.AddTool(srv, &mcp.Tool{Name: "check_items", InputSchema: batchSchema[namesArgs]("names"), Annotations: edits.annotations(),
 		Description: "Tick items off the shopping list as bought, several names in one call. A name matches an open item by its exact name (ignoring case) or as part of exactly one item name. " +
 			"A name that fits several items or none is reported (ambiguous with its candidates, or not_found) and changes nothing; the other names still apply."}, s.checkItems)
