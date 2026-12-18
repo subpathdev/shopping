@@ -6,6 +6,7 @@ import { accountScreen, inviteCode, loginURL, redeem } from './account.js';
 
 const STORE = 'shopping.v2';
 const TAB_STORE = 'shopping.tab';
+const POLL_MS = 30000;
 const RETRY_MS = [3000, 10000, 30000, 60000];
 // German unless the phone says English; the server falls back to its own
 // default (de) for a language it has no category names in.
@@ -392,6 +393,8 @@ $('status').addEventListener('click', () => {
 });
 window.addEventListener('online', () => { retry = 0; sync(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+// Other members change the same list: while the app is open and visible, ask now and then.
+setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine && !needsLogin) sync(); }, POLL_MS);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it, only not offline from cold */ });
