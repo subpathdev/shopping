@@ -2,6 +2,7 @@ import {
   badOperation, categoriesFromWire, emptyList, fromWire, inTab, limit, MAX_OPS, neighbour, newOp, settle, shown, tabs, today,
   TODAY, unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './state.js';
+import { categoryScreen } from './categories.js';
 import { accountScreen, inviteCode, loginURL, redeem } from './account.js';
 
 const STORE = 'shopping.v2';
@@ -408,7 +409,8 @@ if (LANG === 'en') {
   $('quantity').placeholder = 'Quantity';
   $('toggle').setAttribute('aria-label', 'More');
 }
-const account = accountScreen(LANG, { onLanguage: () => { loadCategories().then(() => { save(); render(); }); }, onGone: () => { state = { server: emptyList(), categories: [], queue: [], synced: false }; localStorage.removeItem(STORE); location.href = '/'; } });
+const cats = categoryScreen(LANG, { onChange: () => { loadCategories().then(() => { save(); sync(); }); } });
+const account = accountScreen(LANG, { onCategories: () => cats.open(), onLanguage: () => { loadCategories().then(() => { save(); render(); }); }, onGone: () => { state = { server: emptyList(), categories: [], queue: [], synced: false }; localStorage.removeItem(STORE); location.href = '/'; } });
 $('account-open').textContent = '👤';
 $('account-open').setAttribute('aria-label', TEXT.account);
 $('account-open').addEventListener('click', () => account.open());

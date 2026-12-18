@@ -129,7 +129,7 @@ operations of the API (`/api/v1/categories/rename`, `remove-name`, `delete`,
 - `merge_categories`: items and names move into the other category, which
   includes private items of other members that the caller cannot see.
 
-The web app has no screen for them yet.
+The web app manages them in the account screen (category button): names per language, rename, add or remove names, merge, and delete with the count of affected items shown first.
 
 ## Code layout
 
@@ -264,7 +264,7 @@ go vet ./... && go test -race ./...
 The web app's logic has tests for Node 22 or later (no packages needed):
 
 ```bash
-node --test internal/webapp/state.test.js internal/webapp/static/account.test.js
+node --test internal/webapp/state.test.js internal/webapp/static/account.test.js internal/webapp/static/categories.test.js
 ```
 
 ## Image and release

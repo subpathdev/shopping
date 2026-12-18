@@ -60,6 +60,26 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/save:
+    post:
+      operationId: saveCategory
+      summary: Create a category or add names to one
+      description: Without category a new category is created; with it the names are added. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaveCategoryRequest" }
+      responses:
+        "200":
+          description: Saved, or unchanged if all names were there
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedCategory" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /api/v1/categories/rename:
     post:
       operationId: renameCategory
@@ -446,6 +466,26 @@ components:
         name: { type: string }
         language: { type: string, description: The language name and aliases are in. }
         aliases:
+          type: array
+          items: { type: string }
+    SaveCategoryRequest:
+      type: object
+      required: [names]
+      properties:
+        category: { type: string, description: An existing category to add the names to; empty creates one. }
+        names:
+          type: object
+          description: Language tag to names; the first name of a language is its display name.
+          additionalProperties:
+            type: array
+            items: { type: string }
+    SavedCategory:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [created, extended, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+        added:
           type: array
           items: { type: string }
     RenameCategoryRequest:

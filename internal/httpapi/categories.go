@@ -157,3 +157,57 @@ func (s *server) mergeCategories(ctx context.Context, b *gen.MergeCategoriesRequ
 	}
 	return s.svc.MergeCategories(ctx, shopping.MergeCategories{From: from, Into: into})
 }
+
+func (s *server) SaveCategory(ctx context.Context, req gen.SaveCategoryRequestObject) (gen.SaveCategoryResponseObject, error) {
+	res, err := s.saveCategory(ctx, req.Body)
+	if err == nil {
+		out := gen.SavedCategory{Outcome: gen.SavedCategoryOutcome(res.Outcome.String())}
+		if !res.Category.ID.IsZero() {
+			w := wireCategories([]shopping.CategoryView{res.Category}).Categories[0]
+			out.Category = &w
+		}
+		added := make([]string, len(res.Added))
+		for i, l := range res.Added {
+			added[i] = l.String()
+		}
+		out.Added = &added
+		return gen.SaveCategory200JSONResponse(out), nil
+	}
+	status, msg := s.failure("save_category", err)
+	switch status {
+	case http.StatusBadRequest, http.StatusNotFound:
+		return gen.SaveCategory400JSONResponse{ErrorJSONResponse: gen.ErrorJSONResponse{Error: msg}}, nil
+	case http.StatusUnauthorized:
+		return gen.SaveCategory401JSONResponse{Error: msg}, nil
+	case http.StatusForbidden:
+		return gen.SaveCategory403JSONResponse{Error: msg}, nil
+	}
+	return gen.SaveCategory500JSONResponse{Error: msg}, nil
+}
+
+func (s *server) saveCategory(ctx context.Context, b *gen.SaveCategoryRequest) (shopping.SavedCategory, error) {
+	if b == nil {
+		return shopping.SavedCategory{}, errBody
+	}
+	in := shopping.SaveCategory{Names: map[shopping.Language][]shopping.Label{}}
+	var err error
+	if b.Category != nil {
+		if in.Category, err = shopping.ParseCategoryRef(*b.Category); err != nil {
+			return shopping.SavedCategory{}, err
+		}
+	}
+	for tag, names := range b.Names {
+		lang, err := shopping.ParseLanguage(tag)
+		if err != nil {
+			return shopping.SavedCategory{}, err
+		}
+		for _, n := range names {
+			l, err := shopping.ParseLabel(n)
+			if err != nil {
+				return shopping.SavedCategory{}, err
+			}
+			in.Names[lang] = append(in.Names[lang], l)
+		}
+	}
+	return s.svc.SaveCategory(ctx, in)
+}

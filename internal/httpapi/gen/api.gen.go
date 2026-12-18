@@ -248,6 +248,27 @@ func (e OperationType) Valid() bool {
 	}
 }
 
+// Defines values for SavedCategoryOutcome.
+const (
+	SavedCategoryOutcomeCreated   SavedCategoryOutcome = "created"
+	SavedCategoryOutcomeExtended  SavedCategoryOutcome = "extended"
+	SavedCategoryOutcomeUnchanged SavedCategoryOutcome = "unchanged"
+)
+
+// Valid indicates whether the value is a known member of the SavedCategoryOutcome enum.
+func (e SavedCategoryOutcome) Valid() bool {
+	switch e {
+	case SavedCategoryOutcomeCreated:
+		return true
+	case SavedCategoryOutcomeExtended:
+		return true
+	case SavedCategoryOutcomeUnchanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // AddedItem defines model for AddedItem.
 type AddedItem struct {
 	Before  *ListedItem      `json:"before,omitempty"`
@@ -544,6 +565,25 @@ type RenameCategoryRequest struct {
 	To       string  `json:"to"`
 }
 
+// SaveCategoryRequest defines model for SaveCategoryRequest.
+type SaveCategoryRequest struct {
+	// Category An existing category to add the names to; empty creates one.
+	Category *string `json:"category,omitempty"`
+
+	// Names Language tag to names; the first name of a language is its display name.
+	Names map[string][]string `json:"names"`
+}
+
+// SavedCategory defines model for SavedCategory.
+type SavedCategory struct {
+	Added    *[]string            `json:"added,omitempty"`
+	Category *Category            `json:"category,omitempty"`
+	Outcome  SavedCategoryOutcome `json:"outcome"`
+}
+
+// SavedCategoryOutcome defines model for SavedCategory.Outcome.
+type SavedCategoryOutcome string
+
 // SyncRequest defines model for SyncRequest.
 type SyncRequest struct {
 	// Operations 1 to 100, applied in order.
@@ -600,6 +640,9 @@ type RemoveCategoryNameJSONRequestBody = RemoveCategoryNameRequest
 // RenameCategoryJSONRequestBody defines body for RenameCategory for application/json ContentType.
 type RenameCategoryJSONRequestBody = RenameCategoryRequest
 
+// SaveCategoryJSONRequestBody defines body for SaveCategory for application/json ContentType.
+type SaveCategoryJSONRequestBody = SaveCategoryRequest
+
 // CreateInviteJSONRequestBody defines body for CreateInvite for application/json ContentType.
 type CreateInviteJSONRequestBody = InviteRequest
 
@@ -629,6 +672,9 @@ type ServerInterface interface {
 	// RenameCategory Rename one name of a category
 	// (POST /api/v1/categories/rename)
 	RenameCategory(w http.ResponseWriter, r *http.Request)
+	// SaveCategory Create a category or add names to one
+	// (POST /api/v1/categories/save)
+	SaveCategory(w http.ResponseWriter, r *http.Request)
 	// DeleteHousehold Delete the household with everything in it (owner only)
 	// (DELETE /api/v1/household)
 	DeleteHousehold(w http.ResponseWriter, r *http.Request, params DeleteHouseholdParams)
@@ -753,6 +799,20 @@ func (siw *ServerInterfaceWrapper) RenameCategory(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenameCategory(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveCategory operation middleware
+func (siw *ServerInterfaceWrapper) SaveCategory(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveCategory(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1158,6 +1218,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/list", wrapper.GetList)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/categories", wrapper.GetCategories)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/save", wrapper.SaveCategory)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/rename", wrapper.RenameCategory)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/remove-name", wrapper.RemoveCategoryName)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/categories/delete", wrapper.DeleteCategory)
@@ -1557,6 +1618,84 @@ func (response RenameCategory403JSONResponse) VisitRenameCategoryResponse(w http
 type RenameCategory500JSONResponse Error
 
 func (response RenameCategory500JSONResponse) VisitRenameCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategoryRequestObject struct {
+	Body *SaveCategoryJSONRequestBody
+}
+
+type SaveCategoryResponseObject interface {
+	VisitSaveCategoryResponse(w http.ResponseWriter) error
+}
+
+type SaveCategory200JSONResponse SavedCategory
+
+func (response SaveCategory200JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SaveCategory400JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory401JSONResponse Error
+
+func (response SaveCategory401JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory403JSONResponse Error
+
+func (response SaveCategory403JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveCategory500JSONResponse Error
+
+func (response SaveCategory500JSONResponse) VisitSaveCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -2367,6 +2506,9 @@ type StrictServerInterface interface {
 	// RenameCategory Rename one name of a category
 	// (POST /api/v1/categories/rename)
 	RenameCategory(ctx context.Context, request RenameCategoryRequestObject) (RenameCategoryResponseObject, error)
+	// SaveCategory Create a category or add names to one
+	// (POST /api/v1/categories/save)
+	SaveCategory(ctx context.Context, request SaveCategoryRequestObject) (SaveCategoryResponseObject, error)
 	// DeleteHousehold Delete the household with everything in it (owner only)
 	// (DELETE /api/v1/household)
 	DeleteHousehold(ctx context.Context, request DeleteHouseholdRequestObject) (DeleteHouseholdResponseObject, error)
@@ -2587,6 +2729,37 @@ func (sh *strictHandler) RenameCategory(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RenameCategoryResponseObject); ok {
 		if err := validResponse.VisitRenameCategoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveCategory operation middleware
+func (sh *strictHandler) SaveCategory(w http.ResponseWriter, r *http.Request) {
+	var request SaveCategoryRequestObject
+
+	var body SaveCategoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveCategory(ctx, request.(SaveCategoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveCategory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveCategoryResponseObject); ok {
+		if err := validResponse.VisitSaveCategoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
