@@ -57,11 +57,86 @@ INSERT INTO category_name (category_id, language, position, is_display, name) VA
 	(5, 'de', 0, 1, 'Apotheke'),
 	(5, 'en', 0, 1, 'pharmacy');
 `,
+	// 2: households, members and invites (ADR-0029). Everything that exists
+	// moves into household 1, which has no member yet: the first account that
+	// logs in becomes its owner. The columns are added in place (no table is
+	// rebuilt, so no item or category id changes); triggers keep an item and
+	// its category in one household, and the unique indexes become per household.
+	`
+CREATE TABLE household (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	name             TEXT NOT NULL CHECK (name <> ''),
+	default_language TEXT NOT NULL CHECK (default_language <> ''),
+	created_at       TEXT NOT NULL
+) STRICT;
+CREATE TABLE member (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	household_id INTEGER NOT NULL REFERENCES household (id),
+	subject      TEXT NOT NULL UNIQUE CHECK (subject <> ''),
+	display_name TEXT NOT NULL CHECK (display_name <> ''),
+	language     TEXT,
+	role         TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+	joined_at    TEXT NOT NULL
+) STRICT;
+-- Only the SHA-256 of the code is stored; the link is shown once.
+CREATE TABLE invite (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	code_hash    TEXT NOT NULL UNIQUE,
+	household_id INTEGER NOT NULL REFERENCES household (id),
+	kind         TEXT NOT NULL CHECK (kind IN ('join', 'household')),
+	created_by   INTEGER REFERENCES member (id) ON DELETE SET NULL,
+	created_at   TEXT NOT NULL,
+	expires_at   TEXT NOT NULL,
+	used_at      TEXT
+) STRICT;
+INSERT INTO household (id, name, default_language, created_at) VALUES (1, 'Zuhause', 'de', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+
+ALTER TABLE category ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE category_name ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE items ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE items ADD COLUMN added_by INTEGER;
+ALTER TABLE items ADD COLUMN bought_by INTEGER;
+ALTER TABLE items ADD COLUMN private INTEGER NOT NULL DEFAULT 0 CHECK (private IN (0, 1));
+CREATE INDEX category_household ON category (household_id);
+CREATE INDEX items_household ON items (household_id, status);
+
+DROP INDEX category_name_unique;
+CREATE UNIQUE INDEX category_name_unique ON category_name (household_id, language, lower(name));
+DROP INDEX items_open_name;
+-- An item is open once per household and name; a private one once per member.
+CREATE UNIQUE INDEX items_open_name ON items (household_id, lower(name)) WHERE status = 'open' AND private = 0;
+CREATE UNIQUE INDEX items_open_name_private ON items (household_id, added_by, lower(name)) WHERE status = 'open' AND private = 1;
+
+CREATE TRIGGER category_has_household BEFORE INSERT ON category
+WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+BEGIN SELECT RAISE(ABORT, 'the household does not exist'); END;
+CREATE TRIGGER items_has_household BEFORE INSERT ON items
+WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+BEGIN SELECT RAISE(ABORT, 'the household does not exist'); END;
+CREATE TRIGGER items_category_same_household_insert BEFORE INSERT ON items
+WHEN NEW.category_id IS NOT NULL AND (SELECT household_id FROM category WHERE id = NEW.category_id) IS NOT NEW.household_id
+BEGIN SELECT RAISE(ABORT, 'an item and its category must belong to one household'); END;
+CREATE TRIGGER items_category_same_household_update BEFORE UPDATE OF category_id, household_id ON items
+WHEN NEW.category_id IS NOT NULL AND (SELECT household_id FROM category WHERE id = NEW.category_id) IS NOT NEW.household_id
+BEGIN SELECT RAISE(ABORT, 'an item and its category must belong to one household'); END;
+`,
+	// 3: web sessions. The cookie holds a random token; only its SHA-256 is stored.
+	`
+CREATE TABLE session (
+	token_hash TEXT NOT NULL PRIMARY KEY,
+	subject    TEXT NOT NULL CHECK (subject <> ''),
+	name       TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX session_expires ON session (expires_at);
+`,
 }
 
-// migrate brings the database up to the newest version, in one transaction. A
-// database from a newer version of the service is refused, not changed.
-func migrate(ctx context.Context, db *sql.DB) error {
+// migrateTo brings the database up to version n, in one transaction (Open
+// passes the newest; the tests of a migration pass an older one). A database
+// from a newer version of the service is refused, not changed.
+func migrateTo(ctx context.Context, db *sql.DB, n int) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -71,17 +146,17 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v > len(migrations) {
-		return fmt.Errorf("the database is at version %d, newer than this service (%d)", v, len(migrations))
+	if v > n {
+		return fmt.Errorf("the database is at version %d, newer than this service (%d)", v, n)
 	}
-	for i := v; i < len(migrations); i++ {
+	for i := v; i < n; i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
 	}
-	if v < len(migrations) {
+	if v < n {
 		// PRAGMA takes no parameters.
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", n)); err != nil {
 			return err
 		}
 	}

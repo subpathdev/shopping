@@ -33,7 +33,14 @@ func (failing) UpdateOnce(context.Context, shopping.OpID, func(shopping.Shop) (s
 func newHandler(store shopping.OnceList) http.Handler {
 	clock := shoppingtest.NewClock(time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC))
 	set := shopping.Settings{}
-	return New(shopping.NewService(store, clock, set), shopping.NewSync(store, clock, set), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := New(shopping.NewService(store, clock, set), shopping.NewSync(store, clock, set), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// The tests are signed in as the first test member, unless they say so.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Test-Anonymous") == "" {
+			r = r.WithContext(shoppingtest.Context(r.Context()))
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string) (int, map[string]any) {
@@ -245,6 +252,24 @@ func TestWritesMustBeSameOriginJSON(t *testing.T) {
 	} {
 		if got := send(c.header); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+func TestNoCallerNoAccess(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	for _, c := range []struct{ method, target, body string }{
+		{"GET", "/api/v1/list", ""},
+		{"GET", "/api/v1/categories", ""},
+		{"POST", "/api/v1/sync", `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk"}]}]}`},
+	} {
+		req := httptest.NewRequest(c.method, c.target, strings.NewReader(c.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-Anonymous", "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 401 {
+			t.Errorf("%s %s: %d %s", c.method, c.target, rec.Code, rec.Body)
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"path"
 	"sort"
+	"strings"
 )
 
 //go:embed static
@@ -52,6 +53,10 @@ func Handler() (http.Handler, error) {
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write(sw)
 			return
+		}
+		// An invite link opens the app, which reads the code from the address.
+		if strings.HasPrefix(r.URL.Path, "/invite/") {
+			r.URL.Path = "/"
 		}
 		if path.Ext(r.URL.Path) == ".webmanifest" {
 			h.Set("Content-Type", "application/manifest+json")

@@ -27,6 +27,10 @@
                 "description": "What to buy, e.g. milk, as the user says it. Not translated.",
                 "type": "string"
               },
+              "private": {
+                "description": "true: only the caller sees this item, for example a surprise gift. Default false: the whole household sees it.",
+                "type": "boolean"
+              },
               "quantity": {
                 "description": "Free text such as 2 or 1 kg, never added up. For an item that is already on the list it replaces the old quantity.",
                 "type": "string"
@@ -102,6 +106,14 @@
                 "additionalProperties": false,
                 "description": "The item as it was, only for updated.",
                 "properties": {
+                  "added_by": {
+                    "description": "The household member who added it, if known.",
+                    "type": "string"
+                  },
+                  "bought_by": {
+                    "description": "The household member who ticked it, if known.",
+                    "type": "string"
+                  },
                   "buy_on": {
                     "type": "string"
                   },
@@ -117,6 +129,10 @@
                   },
                   "overdue": {
                     "description": "An open item whose buy_on date is before today.",
+                    "type": "boolean"
+                  },
+                  "private": {
+                    "description": "Only the caller sees this item.",
                     "type": "boolean"
                   },
                   "quantity": {
@@ -135,6 +151,14 @@
                 "additionalProperties": false,
                 "description": "The item as it is on the list now.",
                 "properties": {
+                  "added_by": {
+                    "description": "The household member who added it, if known.",
+                    "type": "string"
+                  },
+                  "bought_by": {
+                    "description": "The household member who ticked it, if known.",
+                    "type": "string"
+                  },
                   "buy_on": {
                     "type": "string"
                   },
@@ -150,6 +174,10 @@
                   },
                   "overdue": {
                     "description": "An open item whose buy_on date is before today.",
+                    "type": "boolean"
+                  },
+                  "private": {
+                    "description": "Only the caller sees this item.",
                     "type": "boolean"
                   },
                   "quantity": {
@@ -271,6 +299,14 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "added_by": {
+                      "description": "The household member who added it, if known.",
+                      "type": "string"
+                    },
+                    "bought_by": {
+                      "description": "The household member who ticked it, if known.",
+                      "type": "string"
+                    },
                     "buy_on": {
                       "type": "string"
                     },
@@ -286,6 +322,10 @@
                     },
                     "overdue": {
                       "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "private": {
+                      "description": "Only the caller sees this item.",
                       "type": "boolean"
                     },
                     "quantity": {
@@ -307,7 +347,7 @@
                 "type": "string"
               },
               "outcome": {
-                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it); not_yours (update_items private: the item was added by another member).",
                 "type": "string"
               }
             },
@@ -361,6 +401,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "added_by": {
+                "description": "The household member who added it, if known.",
+                "type": "string"
+              },
+              "bought_by": {
+                "description": "The household member who ticked it, if known.",
+                "type": "string"
+              },
               "buy_on": {
                 "type": "string"
               },
@@ -376,6 +424,10 @@
               },
               "overdue": {
                 "description": "An open item whose buy_on date is before today.",
+                "type": "boolean"
+              },
+              "private": {
+                "description": "Only the caller sees this item.",
                 "type": "boolean"
               },
               "quantity": {
@@ -396,6 +448,91 @@
       "required": [
         "cleared",
         "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Delete a category. Call it without confirm first: nothing is deleted and the answer says how many open and bought items are in it. Tell the person, and call again with confirm=true only after they agree. Open items then have no category; bought items keep their history without one.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "The category: a name, alias or ID.",
+          "type": "string"
+        },
+        "confirm": {
+          "description": "Set to true to delete. Without it nothing changes and the answer says how many items are affected.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category"
+      ],
+      "type": "object"
+    },
+    "name": "delete_category",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bought": {
+          "description": "Bought items in it; they keep their history without a category.",
+          "type": "integer"
+        },
+        "category": {
+          "additionalProperties": false,
+          "description": "The category that was or would be deleted.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "open": {
+          "description": "Open items in it that the caller sees; they get no category.",
+          "type": "integer"
+        },
+        "outcome": {
+          "description": "preview (nothing deleted), deleted or unchanged (it was gone already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "open",
+        "bought"
       ],
       "type": "object"
     }
@@ -505,6 +642,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "added_by": {
+                "description": "The household member who added it, if known.",
+                "type": "string"
+              },
+              "bought_by": {
+                "description": "The household member who ticked it, if known.",
+                "type": "string"
+              },
               "buy_on": {
                 "type": "string"
               },
@@ -520,6 +665,10 @@
               },
               "overdue": {
                 "description": "An open item whose buy_on date is before today.",
+                "type": "boolean"
+              },
+              "private": {
+                "description": "Only the caller sees this item.",
                 "type": "boolean"
               },
               "quantity": {
@@ -558,6 +707,14 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "added_by": {
+                      "description": "The household member who added it, if known.",
+                      "type": "string"
+                    },
+                    "bought_by": {
+                      "description": "The household member who ticked it, if known.",
+                      "type": "string"
+                    },
                     "buy_on": {
                       "type": "string"
                     },
@@ -573,6 +730,10 @@
                     },
                     "overdue": {
                       "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "private": {
+                      "description": "Only the caller sees this item.",
                       "type": "boolean"
                     },
                     "quantity": {
@@ -609,6 +770,158 @@
         "language",
         "today",
         "open"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Merge the category from into the category into: its items and names move over and it is deleted. Repeating the call changes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "The category whose items and names move; it is deleted.",
+          "type": "string"
+        },
+        "into": {
+          "description": "The category that receives them.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "into"
+      ],
+      "type": "object"
+    },
+    "name": "merge_categories",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "additionalProperties": false,
+          "description": "The category as it is now.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "outcome": {
+          "description": "renamed, removed, merged or unchanged (it was done already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Remove a name or alias from a category. The last name of a category, and the last name in the household's language, cannot be removed; delete the category instead.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "The category: a name, alias or ID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name or alias to remove. The last name of a category cannot be removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "remove_category_name",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "additionalProperties": false,
+          "description": "The category as it is now.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "outcome": {
+          "description": "renamed, removed, merged or unchanged (it was done already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
       ],
       "type": "object"
     }
@@ -695,6 +1008,14 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "added_by": {
+                      "description": "The household member who added it, if known.",
+                      "type": "string"
+                    },
+                    "bought_by": {
+                      "description": "The household member who ticked it, if known.",
+                      "type": "string"
+                    },
                     "buy_on": {
                       "type": "string"
                     },
@@ -710,6 +1031,10 @@
                     },
                     "overdue": {
                       "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "private": {
+                      "description": "Only the caller sees this item.",
                       "type": "boolean"
                     },
                     "quantity": {
@@ -731,7 +1056,7 @@
                 "type": "string"
               },
               "outcome": {
-                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it); not_yours (update_items private: the item was added by another member).",
                 "type": "string"
               }
             },
@@ -750,6 +1075,91 @@
       "required": [
         "results",
         "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Rename one name or alias of a category in one language (language empty: yours). A name that belongs to another category is refused; repeating the call changes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "The category: a name, alias or ID.",
+          "type": "string"
+        },
+        "from": {
+          "description": "The existing name or alias.",
+          "type": "string"
+        },
+        "language": {
+          "description": "The language of the name (de, en …). Empty: the caller's language.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The new name. A name that belongs to another category is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "name": "rename_category",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "additionalProperties": false,
+          "description": "The category as it is now.",
+          "properties": {
+            "aliases": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            },
+            "language": {
+              "description": "The language name and aliases are in.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name in the language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "language"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "outcome": {
+          "description": "renamed, removed, merged or unchanged (it was done already).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
       ],
       "type": "object"
     }
@@ -854,7 +1264,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Change the category, buy_on date or quantity of open items, or put bought items back on the list with bought=false (undo a tick), several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. Leave a field out to keep it; an empty string clears category or buy_on. An unknown category changes nothing for that item and is reported.",
+    "description": "Change the category, buy_on date, quantity or private flag of open items, or put bought items back on the list with bought=false (undo a tick), several names in one call (\"put the lamp under furniture\", \"do the noodles on Tuesday\"). Names match as in check_items. Leave a field out to keep it; an empty string clears category or buy_on. An unknown category changes nothing for that item and is reported.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -887,6 +1297,13 @@
           "maxItems": 50,
           "minItems": 1,
           "type": "array"
+        },
+        "private": {
+          "description": "true makes the items visible to the caller only, false shares them with the household; only for items the caller added. Leave out to keep it.",
+          "type": [
+            "null",
+            "boolean"
+          ]
         },
         "quantity": {
           "description": "New quantity; \"\" clears it. Leave out to keep it.",
@@ -957,6 +1374,14 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "added_by": {
+                      "description": "The household member who added it, if known.",
+                      "type": "string"
+                    },
+                    "bought_by": {
+                      "description": "The household member who ticked it, if known.",
+                      "type": "string"
+                    },
                     "buy_on": {
                       "type": "string"
                     },
@@ -972,6 +1397,10 @@
                     },
                     "overdue": {
                       "description": "An open item whose buy_on date is before today.",
+                      "type": "boolean"
+                    },
+                    "private": {
+                      "description": "Only the caller sees this item.",
                       "type": "boolean"
                     },
                     "quantity": {
@@ -993,7 +1422,7 @@
                 "type": "string"
               },
               "outcome": {
-                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it).",
+                "description": "checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it); not_yours (update_items private: the item was added by another member).",
                 "type": "string"
               }
             },

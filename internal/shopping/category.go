@@ -133,3 +133,17 @@ func (c category) with(lang Language, labels []Label) category {
 	names[lang] = append(names[lang], labels...)
 	return category{id: c.id, names: names}
 }
+
+// replace returns c with the names of one language replaced; none removes it.
+func (c category) replace(lang Language, labels []Label) category {
+	names := map[Language][]Label{}
+	for l, ns := range c.names {
+		names[l] = slices.Clone(ns)
+	}
+	if len(labels) == 0 {
+		delete(names, lang)
+	} else {
+		names[lang] = slices.Clone(labels)
+	}
+	return category{id: c.id, names: names}
+}

@@ -6,7 +6,7 @@ export const MAX_OPS = 100;
 export const NO_CATEGORY = 'No category yet';
 
 // A list is { open: [item], bought: [item], noCategory: text }, an item
-// { name, quantity, category, categoryId, buyOn }: category is the display
+// { name, quantity, category, categoryId, buyOn, addedBy, boughtBy, private }: category is the display
 // name, categoryId a number or null, buyOn 'YYYY-MM-DD' or ''. The categories
 // are [{ id, name, aliases }].
 export function emptyList() {
@@ -21,6 +21,9 @@ function item(it, group) {
     category: id === null ? '' : it.category || group?.category || '',
     categoryId: id,
     buyOn: it.buy_on || '',
+    addedBy: it.added_by || '',
+    boughtBy: it.bought_by || '',
+    private: it.private === true,
   };
 }
 
@@ -82,14 +85,17 @@ export function applyOp(list, op, categories = []) {
         const name = clean(it.name);
         const quantity = clean(it.quantity);
         const cat = resolve(categories, it.category);
-        const existing = next.open.find((o) => key(o.name) === key(name));
+        const existing = next.open.find((o) => key(o.name) === key(name) && o.private === (it.private === true));
         if (existing) {
           if (quantity) existing.quantity = quantity;
           if (cat) Object.assign(existing, { category: cat.name, categoryId: cat.id });
           if (it.buy_on) existing.buyOn = it.buy_on;
           continue;
         }
-        next.open.push({ name, quantity, category: cat ? cat.name : '', categoryId: cat ? cat.id : null, buyOn: it.buy_on || '' });
+        next.open.push({
+          name, quantity, category: cat ? cat.name : '', categoryId: cat ? cat.id : null, buyOn: it.buy_on || '',
+          addedBy: '', boughtBy: '', private: it.private === true,
+        });
       }
       break;
     case 'check':
