@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -465,5 +466,20 @@ func TestReopenIsStored(t *testing.T) {
 	}
 	if it := sh.Items()[0]; !it.IsOpen() || !it.BoughtAt().IsZero() || it.Quantity().String() != "1 l" {
 		t.Errorf("after reopen and restart: %+v", it)
+	}
+}
+
+func TestPathWithQuestionMark(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a?b#c")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "shopping.db")
+	s := open(t, path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
 	}
 }

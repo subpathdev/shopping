@@ -39,7 +39,7 @@ func Open(ctx context.Context, path string) (Store, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_pragma", "foreign_keys(1)")
-	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	db, err := sql.Open("sqlite", fileURI(path, q))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -51,6 +51,11 @@ func Open(ctx context.Context, path string) (Store, error) {
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
 	return &store{db: db}, nil
+}
+
+// fileURI is the SQLite URI of a path; ? and # in the path are escaped.
+func fileURI(path string, q url.Values) string {
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode()
 }
 
 func (s *store) Close() error { return s.db.Close() }
@@ -109,11 +114,16 @@ func (s *store) update(ctx context.Context, id shopping.OpID, change func(shoppi
 	if err := save(ctx, tx, cur, next); err != nil {
 		return nil, false, err
 	}
+	// Read back inside the transaction: once it is committed the change is
+	// durable, so a failing read must not turn it into an error.
+	stored, err := load(ctx, tx)
+	if err != nil {
+		return nil, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, err
 	}
-	stored, err := load(ctx, s.db)
-	return stored, true, err
+	return stored, true, nil
 }
 
 func (s *store) Backup(ctx context.Context, dest string) error {

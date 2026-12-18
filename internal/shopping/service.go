@@ -1,6 +1,7 @@
 package shopping
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,12 +69,19 @@ type NewItem struct {
 type NewItems struct{ Items []NewItem }
 
 // ByName is the input of Check and Remove: names as a person says them.
-type ByName struct{ Names []Name }
+type ByName struct {
+	Names []Name
+	// Exact makes a name mean only an item of that name (ignoring case), never
+	// an item it is part of. Queued operations of a client use it.
+	Exact bool
+}
 
 // ItemChanges is the input of Update. A nil field is left as it is; a pointer
 // to a zero value clears the field.
 type ItemChanges struct {
-	Names    []Name
+	Names []Name
+	// Exact as in ByName.
+	Exact    bool
 	Category *CategoryRef
 	BuyOn    *Date
 	Quantity *Quantity
@@ -389,6 +397,9 @@ func (s *service) Add(ctx context.Context, a NewItems) (AddResult, error) {
 		if !anyChange {
 			return next, ErrNoChange
 		}
+		if err := next.checkSize(); err != nil {
+			return shop{}, err
+		}
 		return next, nil
 	})
 	res.Changed = changed
@@ -636,7 +647,7 @@ func (s *service) Check(ctx context.Context, m ByName) (MatchResult, error) {
 		var raws []matchRaw
 		var moved []int
 		for _, n := range m.Names {
-			hits, cands := sh.match(open, n)
+			hits, cands := sh.match(open, n, m.Exact)
 			switch {
 			case len(cands) > 0:
 				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
@@ -649,7 +660,7 @@ func (s *service) Check(ctx context.Context, m ByName) (MatchResult, error) {
 				moved = append(moved, fresh...)
 				raws = append(raws, matchRaw{n, outcomeChecked, fresh})
 			default:
-				if bh, _ := sh.match(bought, n); len(bh) > 0 {
+				if bh, _ := sh.match(bought, n, m.Exact); len(bh) > 0 {
 					raws = append(raws, matchRaw{n, outcomeAlreadyBought, bh})
 				} else {
 					raws = append(raws, matchRaw{n, outcomeNotFound, nil})
@@ -671,7 +682,7 @@ func (s *service) Remove(ctx context.Context, m ByName) (MatchResult, error) {
 		var raws []matchRaw
 		var del []int
 		for _, n := range m.Names {
-			hits, cands := sh.match(pool, n)
+			hits, cands := sh.match(pool, n, m.Exact)
 			switch {
 			case len(cands) > 0:
 				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
@@ -715,7 +726,7 @@ func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error
 		var raws []matchRaw
 		did := false
 		for _, n := range u.Names {
-			hits, cands := sh.match(pool, n)
+			hits, cands := sh.match(pool, n, u.Exact)
 			switch {
 			case len(cands) > 0:
 				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
@@ -729,7 +740,13 @@ func (s *service) Update(ctx context.Context, u ItemChanges) (MatchResult, error
 				raws = append(raws, matchRaw{n, outcomeUnknownCategory, hits})
 			case reopen:
 				// A name can be bought more than once; the last one comes back.
-				last := slices.MaxFunc(hits, func(a, b int) int { return sh.items[a].rec.BoughtAt.Compare(sh.items[b].rec.BoughtAt) })
+				// The same second is a tie: the item stored later wins.
+				last := slices.MaxFunc(hits, func(a, b int) int {
+					if c := sh.items[a].rec.BoughtAt.Compare(sh.items[b].rec.BoughtAt); c != 0 {
+						return c
+					}
+					return cmp.Compare(sh.items[a].rec.ID.Int64(), sh.items[b].rec.ID.Int64())
+				})
 				if o := sh.indexOpen(sh.items[last].rec.Name); o >= 0 {
 					raws = append(raws, matchRaw{n, outcomeAlreadyOpen, []int{o}})
 					continue

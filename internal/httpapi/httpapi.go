@@ -30,7 +30,7 @@ func New(svc shopping.Service, sync shopping.Sync, log *slog.Logger) http.Handle
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	return http.MaxBytesHandler(gen.HandlerFromMux(strict, mux), maxBody)
+	return guard(http.MaxBytesHandler(gen.HandlerFromMux(strict, mux), maxBody))
 }
 
 // errUnavailable stands for every failure the caller can't act on; the

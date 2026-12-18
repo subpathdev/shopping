@@ -111,8 +111,9 @@ func (systemClock) Now() time.Time { return time.Now() }
 // run serves both endpoints until ctx ends or one of them fails.
 func (a *app) run(ctx context.Context) error {
 	servers := []*http.Server{
-		{Addr: a.cfg.Addr, Handler: a.api, ReadHeaderTimeout: 10 * time.Second},
-		{Addr: a.cfg.MCPAddr, Handler: a.mcp, ReadHeaderTimeout: 10 * time.Second},
+		{Addr: a.cfg.Addr, Handler: a.api, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second},
+		// No WriteTimeout here: MCP answers may be streams.
+		{Addr: a.cfg.MCPAddr, Handler: a.mcp, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second},
 	}
 	errc := make(chan error, len(servers))
 	for _, srv := range servers {

@@ -215,3 +215,36 @@ func TestUncheckOperationPutsAnItemBack(t *testing.T) {
 		t.Errorf("list %d %v", code, out)
 	}
 }
+
+func TestWritesMustBeSameOriginJSON(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	body := `{"operations":[{"id":"op-000001","type":"add","items":[{"name":"milk"}]}]}`
+	send := func(header map[string]string) int {
+		req := httptest.NewRequest("POST", "/api/v1/sync", strings.NewReader(body))
+		req.Host = "shopping.example"
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	json := map[string]string{"Content-Type": "application/json"}
+	for name, c := range map[string]struct {
+		header map[string]string
+		want   int
+	}{
+		"plain text":       {map[string]string{"Content-Type": "text/plain"}, 415},
+		"no type":          {nil, 415},
+		"json":             {json, 200},
+		"json with param":  {map[string]string{"Content-Type": "application/json; charset=utf-8"}, 200},
+		"same origin":      {map[string]string{"Content-Type": "application/json", "Origin": "https://shopping.example", "Sec-Fetch-Site": "same-origin"}, 200},
+		"other origin":     {map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"}, 403},
+		"cross-site fetch": {map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, 403},
+		"proxied host":     {map[string]string{"Content-Type": "application/json", "Origin": "https://public.example", "X-Forwarded-Host": "public.example"}, 200},
+	} {
+		if got := send(c.header); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}
