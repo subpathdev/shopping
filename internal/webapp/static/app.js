@@ -2,6 +2,7 @@ import {
   badOperation, categoriesFromWire, emptyList, fromWire, inTab, limit, MAX_OPS, neighbour, newOp, settle, shown, tabs, today,
   TODAY, unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './state.js';
+import { accountScreen, inviteCode, loginURL, redeem } from './account.js';
 
 const STORE = 'shopping.v2';
 const TAB_STORE = 'shopping.tab';
@@ -19,6 +20,7 @@ const TEXT = {
     boughtOne: (n) => `${n} gekauft`, removedOne: (n) => `${n} entfernt`, undo: 'Rückgängig',
     dropped: (e) => `Änderung vom Server abgelehnt: ${e}`, refused: (n) => (n > 1 ? `${n} Änderungen abgelehnt.` : 'Eine Änderung abgelehnt.'),
     unknownCat: (c) => `Unbekannte Kategorie: ${c}. Der Artikel hat keine.`, back: (n) => `Zurück auf die Liste: ${n}`, remove: (n) => `Entfernen: ${n}`, tick: (n) => `Gekauft: ${n}`,
+    signIn: 'Anmelden', noHousehold: 'Du bist in keinem Haushalt. Öffne einen Einladungslink.', account: 'Konto',
     private: 'Nur für mich', privateMark: 'Nur für dich sichtbar', enterName: 'Name eingeben.', nameLong: 'Der Name ist zu lang.', qtyLong: 'Die Menge ist zu lang.', badDate: 'Das Datum muss JJJJ-MM-TT sein.',
   },
   en: {
@@ -29,6 +31,7 @@ const TEXT = {
     boughtOne: (n) => `${n} bought`, removedOne: (n) => `${n} removed`, undo: 'Undo',
     dropped: (e) => `Dropped a change the server refused: ${e}`, refused: (n) => `${n} change${n > 1 ? 's were' : ' was'} refused by the server.`,
     unknownCat: (c) => `Unknown category: ${c}. The item has none.`, back: (n) => `Put back on the list: ${n}`, remove: (n) => `Remove ${n}`, tick: (n) => `Bought: ${n}`,
+    signIn: 'Sign in', noHousehold: 'You are in no household. Open an invite link.', account: 'Account',
     private: 'Only for me', privateMark: 'Only you can see this', enterName: 'Enter a name.', nameLong: 'The name is too long.', qtyLong: 'The quantity is too long.', badDate: 'The date must be YYYY-MM-DD.',
   },
 }[LANG];
@@ -52,6 +55,7 @@ let retry = 0;
 let retryTimer = null;
 let lastSync = null;
 let categoriesAt = 0;
+let needsLogin = false;
 
 function load() {
   try {
@@ -238,6 +242,7 @@ function renderStatus() {
   if (n > 0) b.textContent = TEXT.toSync(n);
   else if (!state.synced) b.textContent = TEXT.notSynced;
   else b.textContent = lastSync ? `${TEXT.synced} ${lastSync.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })}` : TEXT.synced;
+  if (needsLogin) b.textContent = TEXT.signIn;
   b.title = TEXT.syncNow;
 }
 
@@ -282,6 +287,22 @@ async function sync() {
       syncing = false;
       return sync();
     }
+    if (res.status === 401) {
+      // Signed out. With no list on the phone there is nothing to show: sign in
+      // at once. Otherwise keep working offline-style and let the status button sign in.
+      syncing = false;
+      needsLogin = true;
+      if (!state.synced) { location.href = loginURL('/'); return; }
+      renderStatus();
+      return;
+    }
+    if (res.status === 403) {
+      // Signed in but in no household: an invite link is needed.
+      syncing = false;
+      toast(TEXT.noHousehold);
+      return;
+    }
+    needsLogin = false;
     if (!res.ok) throw new Error(`status ${res.status}`);
     const body = await res.json();
     if (sent.length > 0) {
@@ -365,7 +386,10 @@ $('add').addEventListener('submit', (e) => {
   f.name.focus();
 });
 $('clear').addEventListener('click', () => push('clear', /^\d+$/.test(tab) ? { category: tab } : {}));
-$('status').addEventListener('click', () => { retry = 0; sync(); });
+$('status').addEventListener('click', () => {
+  if (needsLogin) { location.href = loginURL('/'); return; }
+  retry = 0; sync();
+});
 window.addEventListener('online', () => { retry = 0; sync(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
 
@@ -380,6 +404,21 @@ if (LANG === 'en') {
   $('name').placeholder = 'Add an item';
   $('quantity').placeholder = 'Quantity';
   $('toggle').setAttribute('aria-label', 'More');
+}
+const account = accountScreen(LANG, { onLanguage: () => { loadCategories().then(() => { save(); render(); }); }, onGone: () => { state = { server: emptyList(), categories: [], queue: [], synced: false }; localStorage.removeItem(STORE); location.href = '/'; } });
+$('account-open').textContent = '👤';
+$('account-open').setAttribute('aria-label', TEXT.account);
+$('account-open').addEventListener('click', () => account.open());
+
+// An invite link joins the household once the person is signed in.
+const code = inviteCode(location.pathname);
+if (code) {
+  redeem(code, LANG).then((r) => {
+    if (r.signIn) { location.href = loginURL(location.pathname); return; }
+    toast(r.message);
+    history.replaceState(null, '', '/');
+    sync();
+  });
 }
 render();
 sync();

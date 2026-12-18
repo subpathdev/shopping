@@ -33,6 +33,20 @@ type Identity struct {
 	Name string
 }
 
+type identityKey struct{}
+
+// WithIdentity returns a context that carries the signed-in account, which
+// may be no member yet (it can still redeem an invite).
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+
+// IdentityFrom returns the signed-in account of ctx, if there is one.
+func IdentityFrom(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(identityKey{}).(Identity)
+	return id, ok
+}
+
 // NewMember is what a directory needs to add a member.
 type NewMember struct {
 	Subject  Subject

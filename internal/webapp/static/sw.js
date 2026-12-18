@@ -3,7 +3,7 @@
 // replaced by a hash of the files when the service serves this file, so a new
 // version gets a new cache.
 const CACHE = 'shopping-__BUILD__';
-const SHELL = ['/', '/app.js', '/state.js', '/style.css', '/manifest.webmanifest',
+const SHELL = ['/', '/app.js', '/state.js', '/account.js', '/style.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -21,7 +21,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname === '/healthz') {
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname === '/healthz') {
     return;
   }
   event.respondWith((async () => {

@@ -120,6 +120,17 @@ CREATE TRIGGER items_category_same_household_update BEFORE UPDATE OF category_id
 WHEN NEW.category_id IS NOT NULL AND (SELECT household_id FROM category WHERE id = NEW.category_id) IS NOT NEW.household_id
 BEGIN SELECT RAISE(ABORT, 'an item and its category must belong to one household'); END;
 `,
+	// 3: web sessions. The cookie holds a random token; only its SHA-256 is stored.
+	`
+CREATE TABLE session (
+	token_hash TEXT NOT NULL PRIMARY KEY,
+	subject    TEXT NOT NULL CHECK (subject <> ''),
+	name       TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX session_expires ON session (expires_at);
+`,
 }
 
 // migrateTo brings the database up to version n, in one transaction (Open

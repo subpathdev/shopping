@@ -18,12 +18,18 @@ import (
 // account.
 func Dev(acc shopping.Accounts, id shopping.Identity, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := acc.Login(r.Context(), id)
+		// The first call makes the account the owner of the unowned household.
+		ctx := shopping.WithIdentity(r.Context(), id)
+		if _, err := acc.Login(ctx, id); err != nil && !errors.Is(err, shopping.ErrNoMember) {
+			Refuse(w, log, err)
+			return
+		}
+		ctx, err := withAccount(ctx, acc, id)
 		if err != nil {
 			Refuse(w, log, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(shopping.WithCaller(r.Context(), c)))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

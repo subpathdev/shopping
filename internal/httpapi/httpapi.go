@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/subpathdev/shopping/internal/auth"
 	"github.com/subpathdev/shopping/internal/httpapi/gen"
 	"github.com/subpathdev/shopping/internal/shopping"
 )
@@ -17,8 +18,8 @@ import (
 const maxBody = 1 << 20
 
 // New returns the HTTP handler: the API, and a liveness check at /healthz.
-func New(svc shopping.Service, sync shopping.Sync, log *slog.Logger) http.Handler {
-	h := &server{svc: svc, sync: sync, log: log}
+func New(svc shopping.Service, sync shopping.Sync, acc shopping.Accounts, log *slog.Logger) http.Handler {
+	h := &server{svc: svc, sync: sync, acc: acc, log: log}
 	strict := gen.NewStrictHandlerWithOptions(h, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			writeError(w, http.StatusBadRequest, "bad request: "+err.Error())
@@ -30,7 +31,7 @@ func New(svc shopping.Service, sync shopping.Sync, log *slog.Logger) http.Handle
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	return guard(http.MaxBytesHandler(gen.HandlerFromMux(strict, mux), maxBody))
+	return auth.WriteGuard(http.MaxBytesHandler(gen.HandlerFromMux(strict, mux), maxBody))
 }
 
 // errUnavailable stands for every failure the caller can't act on; the
@@ -46,6 +47,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 type server struct {
 	svc  shopping.Service
 	sync shopping.Sync
+	acc  shopping.Accounts
 	log  *slog.Logger
 }
 

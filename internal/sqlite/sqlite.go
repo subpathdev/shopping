@@ -16,6 +16,7 @@ import (
 
 	_ "modernc.org/sqlite" // the driver, registered as "sqlite"
 
+	"github.com/subpathdev/shopping/internal/auth"
 	"github.com/subpathdev/shopping/internal/shopping"
 )
 
@@ -24,6 +25,7 @@ type Store interface {
 	shopping.OnceList
 	shopping.Directory
 	shopping.Archive
+	auth.SessionStore
 	// Backup writes a consistent copy of the database to dest, a file that
 	// must not exist yet. Open it as a database to restore.
 	Backup(ctx context.Context, dest string) error

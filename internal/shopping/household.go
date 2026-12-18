@@ -249,10 +249,13 @@ func CallerFrom(ctx context.Context) (Caller, bool) {
 // call it so that no query runs without a household to scope it to.
 func RequireCaller(ctx context.Context) (Caller, error) {
 	c, ok := CallerFrom(ctx)
-	if !ok {
-		return nil, ErrUnauthenticated
+	if ok {
+		return c, nil
 	}
-	return c, nil
+	if _, signedIn := IdentityFrom(ctx); signedIn {
+		return nil, fmt.Errorf("%w: this account is in no household yet; ask a member of your household for an invite link and open it in the web app while signed in", ErrNoMember)
+	}
+	return nil, ErrUnauthenticated
 }
 
 // InviteCode is the secret of an invite link. It prints redacted; Value gives
