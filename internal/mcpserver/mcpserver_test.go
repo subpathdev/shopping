@@ -73,7 +73,7 @@ type session func(tool string, args map[string]any) (*mcp.CallToolResult, string
 
 func shoppingSession(t *testing.T, s shopping.Service) session {
 	t.Helper()
-	ctx := context.Background()
+	ctx := shoppingtest.Context(context.Background())
 	ct, st := mcp.NewInMemoryTransports()
 	srv := New(s, "test", slog.New(slog.DiscardHandler)).MCP()
 	if _, err := srv.Connect(ctx, st, nil); err != nil {
@@ -337,7 +337,7 @@ func TestToolAnnotationsAndErrors(t *testing.T) {
 		"remove_items":    {destructive: true},
 		"clear_bought":    {idempotent: true},
 	}
-	ctx := context.Background()
+	ctx := shoppingtest.Context(context.Background())
 	ct, st := mcp.NewInMemoryTransports()
 	svc := shopping.NewService(failing{}, shoppingtest.NewClock(time.Now()), shopping.Settings{})
 	srv := New(svc, "test", slog.New(slog.DiscardHandler)).MCP()
@@ -372,5 +372,23 @@ func TestToolAnnotationsAndErrors(t *testing.T) {
 		if got := r.Content[0].(*mcp.TextContent).Text; strings.Contains(got, "secret") || !strings.Contains(got, "try again later") {
 			t.Errorf("%s: %q", tool, got)
 		}
+	}
+}
+
+func TestNoCallerIsRefusedWithAMessage(t *testing.T) {
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	srv := New(realService(), "test", slog.New(slog.DiscardHandler)).MCP()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_items"})
+	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "not signed in") {
+		t.Errorf("%v %v", res, err)
 	}
 }

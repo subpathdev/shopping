@@ -12,7 +12,9 @@ const cats = categoriesFromWire({
     { id: 3, name: 'Möbelhaus', aliases: ['Ikea'] },
   ],
 });
-const item = (name, quantity = '', category = '', categoryId = null, buyOn = '') => ({ name, quantity, category, categoryId, buyOn });
+const item = (name, quantity = '', category = '', categoryId = null, buyOn = '', extra = {}) => ({
+  name, quantity, category, categoryId, buyOn, addedBy: '', boughtBy: '', private: false, ...extra,
+});
 const list = (open = [], bought = []) => ({ ...emptyList(), noCategory: 'ohne Kategorie', open, bought });
 const names = (items) => items.map((i) => i.name);
 
@@ -173,4 +175,12 @@ test('neighbour moves one tab and stops at the ends', () => {
   assert.equal(neighbour(t, 'none', 1), 'none');
   assert.equal(neighbour(t, 'all', -1), 'all');
   assert.equal(neighbour(t, 'gone', 1), 'all');
+});
+
+test('private items are kept apart from public ones of the same name', () => {
+  const l = fromWire({ open: [{ category: 'x', items: [{ name: 'gift', private: true, added_by: 'Jan' }, { name: 'milk', bought_by: '' }] }] });
+  assert.deepEqual(l.open[0], item('gift', '', '', null, '', { addedBy: 'Jan', private: true }));
+  const next = applyOp(l, { type: 'add', items: [{ name: 'Gift', private: false }] }, cats);
+  assert.deepEqual(names(next.open), ['gift', 'milk', 'Gift']);
+  assert.equal(applyOp(l, { type: 'add', items: [{ name: 'GIFT', private: true, quantity: '2' }] }, cats).open[0].quantity, '2');
 });

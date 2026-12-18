@@ -25,6 +25,12 @@ type Config struct {
 	DefaultLanguage shopping.Language
 	// Location decides what "today" is (TIMEZONE, default Europe/Berlin).
 	Location *time.Location
+	// AuthMode is how callers are identified (AUTH_MODE): "dev" for one fixed
+	// account, for local development only.
+	AuthMode string
+	// DevSubject and DevName are that account (DEV_SUBJECT, DEV_NAME).
+	DevSubject shopping.Subject
+	DevName    string
 }
 
 // Load reads the configuration with getenv.
@@ -39,6 +45,17 @@ func Load(getenv func(string) string) (Config, error) {
 		Addr:    or("SHOPPING_ADDR", ":8080"),
 		MCPAddr: or("SHOPPING_MCP_ADDR", ":8081"),
 		DBFile:  filepath.Join(or("DATA_DIR", "data"), "shopping.db"),
+	}
+	c.AuthMode = or("AUTH_MODE", "")
+	switch c.AuthMode {
+	case "dev":
+		var err error
+		if c.DevSubject, err = shopping.ParseSubject(or("DEV_SUBJECT", "dev")); err != nil {
+			return Config{}, fmt.Errorf("DEV_SUBJECT: %w", err)
+		}
+		c.DevName = or("DEV_NAME", "Dev")
+	default:
+		return Config{}, errors.New("AUTH_MODE must be set: dev (local development only)")
 	}
 	if c.Addr == c.MCPAddr {
 		return Config{}, errors.New("SHOPPING_ADDR and SHOPPING_MCP_ADDR must differ")

@@ -42,6 +42,11 @@ type ItemRecord struct {
 	AddedAt    time.Time
 	BoughtAt   time.Time
 	ArchivedAt time.Time
+	// AddedBy and BoughtBy are zero for items from before there were members.
+	AddedBy  MemberID
+	BoughtBy MemberID
+	// Private items are visible and changeable only by AddedBy.
+	Private bool
 }
 
 // Item is one thing to buy. It is immutable; the use cases work out new items.
@@ -60,6 +65,12 @@ type Item interface {
 	AddedAt() time.Time
 	BoughtAt() time.Time
 	ArchivedAt() time.Time
+	// AddedBy is zero for an item from before there were members.
+	AddedBy() MemberID
+	// BoughtBy is zero while the item is open.
+	BoughtBy() MemberID
+	// Private says that only AddedBy sees the item.
+	Private() bool
 }
 
 type item struct{ rec ItemRecord }
@@ -73,23 +84,26 @@ func RestoreItem(r ItemRecord) (Item, error) {
 		return nil, fmt.Errorf("%w: item %q has no status", ErrInvalid, r.Name)
 	case r.AddedAt.IsZero():
 		return nil, fmt.Errorf("%w: item %q has no added time", ErrInvalid, r.Name)
+	case r.Private && r.AddedBy.IsZero():
+		return nil, fmt.Errorf("%w: private item %q has no owner", ErrInvalid, r.Name)
 	}
 	return item{rec: r}, nil
 }
 
-func (i item) ID() ItemID           { return i.rec.ID }
-func (i item) Name() Name           { return i.rec.Name }
-func (i item) Quantity() Quantity   { return i.rec.Quantity }
-func (i item) Category() CategoryID { return i.rec.Category }
-func (i item) BuyOn() Date          { return i.rec.BuyOn }
-func (i item) Status() Status       { return i.rec.Status }
-func (i item) IsOpen() bool         { return i.rec.Status == statusOpen }
-func (i item) IsBought() bool       { return i.rec.Status == statusBought }
-func (i item) AddedAt() time.Time   { return i.rec.AddedAt }
-func (i item) BoughtAt() time.Time  { return i.rec.BoughtAt }
-func (i item) ArchivedAt() time.Time {
-	return i.rec.ArchivedAt
-}
+func (i item) ID() ItemID            { return i.rec.ID }
+func (i item) Name() Name            { return i.rec.Name }
+func (i item) Quantity() Quantity    { return i.rec.Quantity }
+func (i item) Category() CategoryID  { return i.rec.Category }
+func (i item) BuyOn() Date           { return i.rec.BuyOn }
+func (i item) Status() Status        { return i.rec.Status }
+func (i item) IsOpen() bool          { return i.rec.Status == statusOpen }
+func (i item) IsBought() bool        { return i.rec.Status == statusBought }
+func (i item) AddedAt() time.Time    { return i.rec.AddedAt }
+func (i item) BoughtAt() time.Time   { return i.rec.BoughtAt }
+func (i item) ArchivedAt() time.Time { return i.rec.ArchivedAt }
+func (i item) AddedBy() MemberID     { return i.rec.AddedBy }
+func (i item) BoughtBy() MemberID    { return i.rec.BoughtBy }
+func (i item) Private() bool         { return i.rec.Private }
 
 // asItem returns i as the implementation the rules work on.
 func asItem(i Item) item {
@@ -99,6 +113,7 @@ func asItem(i Item) item {
 	return item{rec: ItemRecord{
 		ID: i.ID(), Name: i.Name(), Quantity: i.Quantity(), Category: i.Category(), BuyOn: i.BuyOn(),
 		Status: i.Status(), AddedAt: i.AddedAt(), BoughtAt: i.BoughtAt(), ArchivedAt: i.ArchivedAt(),
+		AddedBy: i.AddedBy(), BoughtBy: i.BoughtBy(), Private: i.Private(),
 	}}
 }
 

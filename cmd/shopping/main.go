@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/subpathdev/shopping/internal/auth"
 	"github.com/subpathdev/shopping/internal/config"
 	"github.com/subpathdev/shopping/internal/httpapi"
 	"github.com/subpathdev/shopping/internal/mcpserver"
@@ -72,6 +73,8 @@ type app struct {
 	db  sqlite.Store
 	api http.Handler
 	mcp http.Handler
+	// retention deletes archived items that are due (ADR-0029).
+	retention shopping.Retention
 }
 
 func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, error) {
@@ -90,16 +93,27 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 		return nil, fmt.Errorf("web app: %w", err)
 	}
 	svc := shopping.NewService(db, clock, set)
+	accounts := shopping.NewAccounts(db, clock, nil)
+	identify := func(h http.Handler) http.Handler { return h }
+	if cfg.AuthMode == "dev" {
+		log.Warn("AUTH_MODE=dev: every call is made as one fixed account; never use this in the lab")
+		dev := shopping.Identity{Subject: cfg.DevSubject, Name: cfg.DevName}
+		identify = func(h http.Handler) http.Handler { return auth.Dev(accounts, dev, log, h) }
+	}
 	// The API and /healthz are the API's; everything else is the web app.
 	api := httpapi.New(svc, shopping.NewSync(db, clock, set), log)
 	root := http.NewServeMux()
-	root.Handle("/api/", api)
+	root.Handle("/api/", identify(api))
 	root.Handle("/healthz", api)
 	root.Handle("/", web)
+	mcpHandler := mcpserver.New(svc, version, log).Handler()
+	mcpRoot := http.NewServeMux()
+	mcpRoot.Handle("/mcp", identify(mcpHandler))
+	mcpRoot.Handle("/healthz", mcpHandler)
 	return &app{
 		cfg: cfg, log: log, db: db,
-		api: root,
-		mcp: mcpserver.New(svc, version, log).Handler(),
+		api: root, mcp: mcpRoot,
+		retention: shopping.NewRetention(db, clock),
 	}, nil
 }
 
@@ -128,6 +142,7 @@ func (a *app) run(ctx context.Context) error {
 			}
 		}()
 	}
+	go a.purgeLoop(ctx)
 	a.log.Info("shopping started", "version", version, "api_addr", a.cfg.Addr, "mcp_addr", a.cfg.MCPAddr, "db", a.cfg.DBFile)
 	var err error
 	select {
@@ -145,4 +160,23 @@ func (a *app) run(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// purgeLoop deletes archived items older than 30 days, at start and then every
+// hour, until ctx ends. The count goes into a log line.
+func (a *app) purgeLoop(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := a.retention.Purge(ctx); err != nil {
+			a.log.Error("purge of archived items failed", "err", err.Error())
+		} else if n > 0 {
+			a.log.Info("archived items deleted", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

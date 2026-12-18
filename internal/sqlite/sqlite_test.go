@@ -15,7 +15,7 @@ import (
 	"github.com/subpathdev/shopping/internal/shopping/shoppingtest"
 )
 
-var ctx = context.Background()
+var ctx = shoppingtest.Context(context.Background())
 
 func open(t *testing.T, path string) Store {
 	t.Helper()
@@ -234,7 +234,7 @@ func statusOf(t *testing.T, s string) shopping.Status {
 // cases never produce, for the tests that check the database refuses it.
 func restore(t *testing.T, cats []shopping.Category, items []shopping.Item) shopping.Shop {
 	t.Helper()
-	s, err := shopping.RestoreShop(cats, nil)
+	s, err := shopping.RestoreShop(cats, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

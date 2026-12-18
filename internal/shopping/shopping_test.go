@@ -12,7 +12,7 @@ import (
 	"github.com/subpathdev/shopping/internal/shopping/shoppingtest"
 )
 
-var ctx = context.Background()
+var ctx = shoppingtest.Context(context.Background())
 
 type env struct {
 	svc   shopping.Service
@@ -638,7 +638,7 @@ func TestRestoreShopRefusesWhatTheRulesCannotProduce(t *testing.T) {
 		"name in two":         {[]shopping.Category{cat(1, "Aldi"), cat(2, "aldi")}, nil, shopping.ErrConflict},
 		"same category twice": {[]shopping.Category{cat(1, "a"), cat(1, "b")}, nil, shopping.ErrInvalid},
 	} {
-		if _, err := shopping.RestoreShop(c.cats, c.items); !errors.Is(err, c.want) {
+		if _, err := shopping.RestoreShop(c.cats, c.items, nil); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}

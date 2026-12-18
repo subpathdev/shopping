@@ -22,7 +22,7 @@ import (
 func start(t *testing.T, dir string) (*app, *httptest.Server) {
 	t.Helper()
 	cfg, err := config.Load(func(k string) string {
-		return map[string]string{"DATA_DIR": filepath.Join(dir, "data")}[k]
+		return map[string]string{"DATA_DIR": filepath.Join(dir, "data"), "AUTH_MODE": "dev"}[k]
 	})
 	if err != nil {
 		t.Fatal(err)

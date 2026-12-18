@@ -3,8 +3,10 @@ info:
   title: shopping
   version: 0.2.0
   description: >
-    The shopping list of the home lab (ADR-0027, ADR-0028). The service has no
-    login of its own: the gateway in front of it checks who may call it.
+    The shopping list of the home lab (ADR-0027, ADR-0028, ADR-0029). Every call
+    is made for a member of a household: 401 means not signed in, 403 that the
+    account is no member yet (it needs an invite). The household owns the items
+    and categories; calls never see another household's.
 servers:
   - url: /
 paths:
@@ -36,6 +38,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/List" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
   /api/v1/categories:
     get:
@@ -53,6 +57,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CategoryList" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
   /api/v1/sync:
     post:
@@ -81,6 +87,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SyncResponse" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
 components:
   responses:
@@ -104,6 +112,7 @@ components:
         quantity: { type: string, description: Free text such as 2 or 1 kg. }
         category: { type: string, description: A name or alias in any language, or the ID. Unknown ones are reported and the item gets none. }
         buy_on: { type: string, description: The day to buy it, YYYY-MM-DD. }
+        private: { type: boolean, description: Only the caller sees the item (a surprise gift). Default false. }
     ListedItem:
       type: object
       required: [name]
@@ -114,6 +123,9 @@ components:
         category: { type: string, description: Display name in the language of the call. }
         buy_on: { type: string, format: date }
         overdue: { type: boolean, description: An open item whose date is before today. }
+        added_by: { type: string, description: Display name of the member who added it, if known. }
+        bought_by: { type: string, description: Display name of the member who ticked it, if known. }
+        private: { type: boolean, description: Only the caller sees the item. }
     Group:
       type: object
       required: [category, items]
