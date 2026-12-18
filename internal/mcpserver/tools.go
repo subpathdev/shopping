@@ -15,6 +15,7 @@ type itemArgs struct {
 	Quantity string `json:"quantity,omitempty" jsonschema:"Free text such as 2 or 1 kg, never added up. For an item that is already on the list it replaces the old quantity."`
 	Category string `json:"category,omitempty" jsonschema:"The kind of shop: a category name or alias in any language (Supermarkt, supermarket, Aldi) or its ID. Empty: none yet."`
 	BuyOn    string `json:"buy_on,omitempty" jsonschema:"The day to buy it, YYYY-MM-DD. Empty: whenever."`
+	Private  bool   `json:"private,omitempty" jsonschema:"true: only the caller sees this item, for example a surprise gift. Default false: the whole household sees it."`
 }
 
 type addItemsArgs struct {
@@ -28,6 +29,9 @@ type itemOut struct {
 	CategoryID int64  `json:"category_id,omitempty"`
 	BuyOn      string `json:"buy_on,omitempty"`
 	Overdue    bool   `json:"overdue,omitempty" jsonschema:"An open item whose buy_on date is before today."`
+	AddedBy    string `json:"added_by,omitempty" jsonschema:"The household member who added it, if known."`
+	BoughtBy   string `json:"bought_by,omitempty" jsonschema:"The household member who ticked it, if known."`
+	Private    bool   `json:"private,omitempty" jsonschema:"Only the caller sees this item."`
 }
 
 type categoryInfo struct {
@@ -100,12 +104,13 @@ type updateItemsArgs struct {
 	Category *string  `json:"category,omitempty" jsonschema:"New category (name, alias or ID); \"\" clears it. Leave out to keep it."`
 	BuyOn    *string  `json:"buy_on,omitempty" jsonschema:"New date YYYY-MM-DD; \"\" clears it. Leave out to keep it."`
 	Quantity *string  `json:"quantity,omitempty" jsonschema:"New quantity; \"\" clears it. Leave out to keep it."`
+	Private  *bool    `json:"private,omitempty" jsonschema:"true makes the items visible to the caller only, false shares them with the household; only for items the caller added. Leave out to keep it."`
 	Bought   *bool    `json:"bought,omitempty" jsonschema:"false puts bought items back on the list (undo a tick; names then match the bought items); true marks open items as bought. Leave out to keep the status."`
 }
 
 type matchedName struct {
 	Name    string    `json:"name" jsonschema:"The name as passed."`
-	Outcome string    `json:"outcome" jsonschema:"checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it)."`
+	Outcome string    `json:"outcome" jsonschema:"checked, reopened (update_items bought=false), removed, updated or unchanged; already_open (reopen: the name is on the list already); already_bought (check_items); not_found; ambiguous (it fits several items, nothing was changed for it: ask which one); unknown_category (update_items: nothing was changed for it); not_yours (update_items private: the item was added by another member)."`
 	Items   []itemOut `json:"items,omitempty" jsonschema:"The items changed; for ambiguous the candidates, for already_bought the bought items."`
 }
 
@@ -145,7 +150,7 @@ func outItem(v shopping.ItemView) itemOut {
 	it := v.Item
 	return itemOut{
 		Name: it.Name().String(), Quantity: it.Quantity().String(), Category: v.Category, CategoryID: it.Category().Int64(),
-		BuyOn: it.BuyOn().String(), Overdue: v.Overdue,
+		BuyOn: it.BuyOn().String(), Overdue: v.Overdue, AddedBy: v.AddedBy, BoughtBy: v.BoughtBy, Private: it.Private(),
 	}
 }
 
@@ -229,6 +234,7 @@ func newShoppingItem(in itemArgs) (shopping.NewItem, error) {
 	if it.Category, err = shopping.ParseCategoryRef(in.Category); err != nil {
 		return it, err
 	}
+	it.Private = in.Private
 	it.BuyOn, err = optionalDate(in.BuyOn)
 	return it, err
 }
@@ -370,6 +376,7 @@ func (s *Server) updateItems(ctx context.Context, _ *mcp.CallToolRequest, in upd
 		u.Quantity = &q
 	}
 	u.Bought = in.Bought
+	u.Private = in.Private
 	res, err := s.shopping.Update(ctx, u)
 	return s.matched("update_items", res, err)
 }

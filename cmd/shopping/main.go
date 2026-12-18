@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/subpathdev/shopping/internal/auth"
 	"github.com/subpathdev/shopping/internal/config"
 	"github.com/subpathdev/shopping/internal/httpapi"
 	"github.com/subpathdev/shopping/internal/mcpserver"
@@ -72,6 +73,10 @@ type app struct {
 	db  sqlite.Store
 	api http.Handler
 	mcp http.Handler
+	// retention deletes archived items that are due (ADR-0029).
+	retention shopping.Retention
+	sessions  auth.SessionStore
+	clock     shopping.Clock
 }
 
 func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, error) {
@@ -90,16 +95,43 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger) (*app, err
 		return nil, fmt.Errorf("web app: %w", err)
 	}
 	svc := shopping.NewService(db, clock, set)
-	// The API and /healthz are the API's; everything else is the web app.
-	api := httpapi.New(svc, shopping.NewSync(db, clock, set), log)
+	accounts := shopping.NewAccounts(db, clock, nil)
 	root := http.NewServeMux()
-	root.Handle("/api/", api)
+	mcpRoot := http.NewServeMux()
+	var identifyAPI, identifyMCP func(http.Handler) http.Handler
+	switch cfg.AuthMode {
+	case "dev":
+		log.Warn("AUTH_MODE=dev: every call is made as one fixed account; never use this in the lab")
+		dev := shopping.Identity{Subject: cfg.DevSubject, Name: cfg.DevName}
+		identifyAPI = func(h http.Handler) http.Handler { return auth.Dev(accounts, dev, log, h) }
+		identifyMCP = identifyAPI
+	default:
+		login, err := auth.NewOIDC(cfg.OIDC, accounts, db, clock, log)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		mcpAuth, err := auth.NewMCP(cfg.MCP, accounts, log)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		root.Handle("/auth/", login.Handler())
+		identifyAPI, identifyMCP = login.Session, mcpAuth.Middleware
+		log.Info("login configured", "config", cfg.String())
+	}
+	// The API and /healthz are the API's; everything else is the web app.
+	api := httpapi.New(svc, shopping.NewSync(db, clock, set), accounts, log)
+	root.Handle("/api/", identifyAPI(api))
 	root.Handle("/healthz", api)
 	root.Handle("/", web)
+	mcpHandler := mcpserver.New(svc, version, log).Handler()
+	mcpRoot.Handle("/mcp", identifyMCP(mcpHandler))
+	mcpRoot.Handle("/healthz", mcpHandler)
 	return &app{
 		cfg: cfg, log: log, db: db,
-		api: root,
-		mcp: mcpserver.New(svc, version, log).Handler(),
+		api: root, mcp: mcpRoot,
+		retention: shopping.NewRetention(db, clock), sessions: db, clock: clock,
 	}, nil
 }
 
@@ -128,6 +160,7 @@ func (a *app) run(ctx context.Context) error {
 			}
 		}()
 	}
+	go a.purgeLoop(ctx)
 	a.log.Info("shopping started", "version", version, "api_addr", a.cfg.Addr, "mcp_addr", a.cfg.MCPAddr, "db", a.cfg.DBFile)
 	var err error
 	select {
@@ -145,4 +178,26 @@ func (a *app) run(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// purgeLoop deletes archived items older than 30 days, at start and then every
+// hour, until ctx ends. The count goes into a log line.
+func (a *app) purgeLoop(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := a.retention.Purge(ctx); err != nil {
+			a.log.Error("purge of archived items failed", "err", err.Error())
+		} else if n > 0 {
+			a.log.Info("archived items deleted", "count", n)
+		}
+		if _, err := a.sessions.DeleteExpiredSessions(ctx, a.clock.Now()); err != nil {
+			a.log.Error("purge of expired sessions failed", "err", err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

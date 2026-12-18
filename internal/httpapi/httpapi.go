@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/subpathdev/shopping/internal/auth"
 	"github.com/subpathdev/shopping/internal/httpapi/gen"
 	"github.com/subpathdev/shopping/internal/shopping"
 )
@@ -17,8 +18,8 @@ import (
 const maxBody = 1 << 20
 
 // New returns the HTTP handler: the API, and a liveness check at /healthz.
-func New(svc shopping.Service, sync shopping.Sync, log *slog.Logger) http.Handler {
-	h := &server{svc: svc, sync: sync, log: log}
+func New(svc shopping.Service, sync shopping.Sync, acc shopping.Accounts, log *slog.Logger) http.Handler {
+	h := &server{svc: svc, sync: sync, acc: acc, log: log}
 	strict := gen.NewStrictHandlerWithOptions(h, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			writeError(w, http.StatusBadRequest, "bad request: "+err.Error())
@@ -30,7 +31,7 @@ func New(svc shopping.Service, sync shopping.Sync, log *slog.Logger) http.Handle
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	return guard(http.MaxBytesHandler(gen.HandlerFromMux(strict, mux), maxBody))
+	return auth.WriteGuard(http.MaxBytesHandler(gen.HandlerFromMux(strict, mux), maxBody))
 }
 
 // errUnavailable stands for every failure the caller can't act on; the
@@ -46,15 +47,27 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 type server struct {
 	svc  shopping.Service
 	sync shopping.Sync
+	acc  shopping.Accounts
 	log  *slog.Logger
 }
 
 // failure is the error response for err: the caller's mistakes say what is
 // wrong, anything else is logged and hidden.
 func (s *server) failure(op string, err error) (status int, msg string) {
-	for _, known := range []error{shopping.ErrInvalid, shopping.ErrTooLarge, shopping.ErrConflict} {
-		if errors.Is(err, known) {
-			return http.StatusBadRequest, err.Error()
+	for _, known := range []struct {
+		err    error
+		status int
+	}{
+		{shopping.ErrUnauthenticated, http.StatusUnauthorized},
+		{shopping.ErrNoMember, http.StatusForbidden},
+		{shopping.ErrForbidden, http.StatusForbidden},
+		{shopping.ErrNotFound, http.StatusNotFound},
+		{shopping.ErrInvalid, http.StatusBadRequest},
+		{shopping.ErrTooLarge, http.StatusBadRequest},
+		{shopping.ErrConflict, http.StatusBadRequest},
+	} {
+		if errors.Is(err, known.err) {
+			return known.status, err.Error()
 		}
 	}
 	s.log.Error("call failed", "op", op, "err", err.Error())
@@ -72,8 +85,14 @@ func (s *server) GetList(ctx context.Context, req gen.GetListRequestObject) (gen
 	l, err := s.svc.List(ctx, q)
 	if err != nil {
 		status, msg := s.failure("get_list", err)
-		if status == http.StatusBadRequest {
-			return bad(msg)
+		e := gen.ErrorJSONResponse{Error: msg}
+		switch status {
+		case http.StatusBadRequest:
+			return gen.GetList400JSONResponse{ErrorJSONResponse: e}, nil
+		case http.StatusUnauthorized:
+			return gen.GetList401JSONResponse{Error: msg}, nil
+		case http.StatusForbidden:
+			return gen.GetList403JSONResponse{Error: msg}, nil
 		}
 		return gen.GetList500JSONResponse{Error: msg}, nil
 	}
@@ -89,8 +108,14 @@ func (s *server) GetCategories(ctx context.Context, req gen.GetCategoriesRequest
 		}
 	}
 	status, msg := s.failure("get_categories", err)
-	if status == http.StatusBadRequest {
-		return gen.GetCategories400JSONResponse{ErrorJSONResponse: gen.ErrorJSONResponse{Error: msg}}, nil
+	e := gen.ErrorJSONResponse{Error: msg}
+	switch status {
+	case http.StatusBadRequest:
+		return gen.GetCategories400JSONResponse{ErrorJSONResponse: e}, nil
+	case http.StatusUnauthorized:
+		return gen.GetCategories401JSONResponse{Error: msg}, nil
+	case http.StatusForbidden:
+		return gen.GetCategories403JSONResponse{Error: msg}, nil
 	}
 	return gen.GetCategories500JSONResponse{Error: msg}, nil
 }
@@ -126,8 +151,13 @@ func (s *server) Sync(ctx context.Context, req gen.SyncRequestObject) (gen.SyncR
 		}
 	}
 	status, msg := s.failure("sync", err)
-	if status == http.StatusBadRequest {
+	switch status {
+	case http.StatusBadRequest:
 		return bad(msg)
+	case http.StatusUnauthorized:
+		return gen.Sync401JSONResponse{Error: msg}, nil
+	case http.StatusForbidden:
+		return gen.Sync403JSONResponse{Error: msg}, nil
 	}
 	return gen.Sync500JSONResponse{Error: msg}, nil
 }

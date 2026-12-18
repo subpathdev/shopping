@@ -3,8 +3,10 @@ info:
   title: shopping
   version: 0.2.0
   description: >
-    The shopping list of the home lab (ADR-0027, ADR-0028). The service has no
-    login of its own: the gateway in front of it checks who may call it.
+    The shopping list of the home lab (ADR-0027, ADR-0028, ADR-0029). Every call
+    is made for a member of a household: 401 means not signed in, 403 that the
+    account is no member yet (it needs an invite). The household owns the items
+    and categories; calls never see another household's.
 servers:
   - url: /
 paths:
@@ -36,6 +38,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/List" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
   /api/v1/categories:
     get:
@@ -53,6 +57,108 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CategoryList" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/save:
+    post:
+      operationId: saveCategory
+      summary: Create a category or add names to one
+      description: Without category a new category is created; with it the names are added. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaveCategoryRequest" }
+      responses:
+        "200":
+          description: Saved, or unchanged if all names were there
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedCategory" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/rename:
+    post:
+      operationId: renameCategory
+      summary: Rename one name of a category
+      description: Replaces a name or alias in one language. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenameCategoryRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/remove-name:
+    post:
+      operationId: removeCategoryName
+      summary: Remove a name or alias from a category
+      description: The last name of a category, and the last name in the household language, cannot be removed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemoveCategoryNameRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/delete:
+    post:
+      operationId: deleteCategory
+      summary: Delete a category
+      description: Without confirm nothing is deleted and the answer is a preview with the number of open and bought items. Open items fall back to no category; bought items keep their history without one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeleteCategoryRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryDeletion" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/categories/merge:
+    post:
+      operationId: mergeCategories
+      summary: Merge a category into another
+      description: Moves the items and names of from into into and deletes from. Repeating it changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MergeCategoriesRequest" }
+      responses:
+        "200":
+          description: Done, or unchanged if it already was
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CategoryChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
   /api/v1/sync:
     post:
@@ -81,6 +187,142 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SyncResponse" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/me:
+    get:
+      operationId: getMe
+      summary: Who the signed-in account is, and its household if it has one
+      description: Works for an account that is in the access group but no member yet (member is false); it can then redeem an invite.
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateMe
+      summary: Change the caller's own display name or language
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProfileChanges" }
+      responses:
+        "200":
+          description: The account after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/members:
+    get:
+      operationId: listMembers
+      summary: The members of the caller's household
+      responses:
+        "200":
+          description: The members, in the order they joined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/members/{id}:
+    delete:
+      operationId: removeMember
+      summary: Remove a member (owner only; not the last owner)
+      description: The private items only that member could see are deleted with them.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Removed }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/invites:
+    get:
+      operationId: listInvites
+      summary: The invites of the household that are unused and not expired
+      responses:
+        "200":
+          description: The invites
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createInvite
+      summary: Make an invite link (single use, 7 days)
+      description: The code is in the answer once and never again. The link is the app's address plus /invite/ and the code. Kind household (owner only) gives the account a household of its own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InviteRequest" }
+      responses:
+        "200":
+          description: The invite with its code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedInvite" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/invites/{id}:
+    delete:
+      operationId: revokeInvite
+      summary: Delete an invite
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/invites/redeem:
+    post:
+      operationId: redeemInvite
+      summary: Join a household with an invite code
+      description: For an account that is in the access group and no member yet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RedeemRequest" }
+      responses:
+        "200":
+          description: The account, now a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/household:
+    delete:
+      operationId: deleteHousehold
+      summary: Delete the household with everything in it (owner only)
+      description: Needs confirm=true, because nothing can bring it back.
+      parameters:
+        - { name: confirm, in: query, required: true, schema: { type: boolean } }
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
 components:
   responses:
@@ -90,6 +332,80 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Household:
+      type: object
+      required: [id, name, default_language]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        default_language: { type: string }
+    Me:
+      type: object
+      required: [subject, name, member]
+      properties:
+        subject: { type: string, description: The account at the identity provider. }
+        name: { type: string }
+        member: { type: boolean, description: False for an account that has no household yet. }
+        member_id: { type: integer, format: int64 }
+        role: { type: string, enum: [owner, member] }
+        language: { type: string, description: The member's own language; absent means the household's. }
+        household: { $ref: "#/components/schemas/Household" }
+    ProfileChanges:
+      type: object
+      properties:
+        name: { type: string }
+        language: { type: string, description: A language tag such as de or en; "" goes back to the household's. }
+    Member:
+      type: object
+      required: [id, name, role, joined_at, you]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        role: { type: string, enum: [owner, member] }
+        language: { type: string }
+        joined_at: { type: string, format: date-time }
+        you: { type: boolean }
+    MemberList:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
+    InviteRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [join, household] }
+    RedeemRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+    Invite:
+      type: object
+      required: [id, kind, created_at, expires_at]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [join, household] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    InviteList:
+      type: object
+      required: [invites]
+      properties:
+        invites:
+          type: array
+          items: { $ref: "#/components/schemas/Invite" }
+    CreatedInvite:
+      type: object
+      required: [id, kind, created_at, expires_at, code]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [join, household] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        code: { type: string, description: Shown once. }
     Error:
       type: object
       required: [error]
@@ -104,6 +420,7 @@ components:
         quantity: { type: string, description: Free text such as 2 or 1 kg. }
         category: { type: string, description: A name or alias in any language, or the ID. Unknown ones are reported and the item gets none. }
         buy_on: { type: string, description: The day to buy it, YYYY-MM-DD. }
+        private: { type: boolean, description: Only the caller sees the item (a surprise gift). Default false. }
     ListedItem:
       type: object
       required: [name]
@@ -114,6 +431,9 @@ components:
         category: { type: string, description: Display name in the language of the call. }
         buy_on: { type: string, format: date }
         overdue: { type: boolean, description: An open item whose date is before today. }
+        added_by: { type: string, description: Display name of the member who added it, if known. }
+        bought_by: { type: string, description: Display name of the member who ticked it, if known. }
+        private: { type: boolean, description: Only the caller sees the item. }
     Group:
       type: object
       required: [category, items]
@@ -148,6 +468,66 @@ components:
         aliases:
           type: array
           items: { type: string }
+    SaveCategoryRequest:
+      type: object
+      required: [names]
+      properties:
+        category: { type: string, description: An existing category to add the names to; empty creates one. }
+        names:
+          type: object
+          description: Language tag to names; the first name of a language is its display name.
+          additionalProperties:
+            type: array
+            items: { type: string }
+    SavedCategory:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [created, extended, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+        added:
+          type: array
+          items: { type: string }
+    RenameCategoryRequest:
+      type: object
+      required: [category, from, to]
+      properties:
+        category: { type: string, description: A name, alias or the ID. }
+        language: { type: string, description: The language of the name; default is the caller's. }
+        from: { type: string }
+        to: { type: string }
+    RemoveCategoryNameRequest:
+      type: object
+      required: [category, name]
+      properties:
+        category: { type: string }
+        name: { type: string }
+    DeleteCategoryRequest:
+      type: object
+      required: [category]
+      properties:
+        category: { type: string }
+        confirm: { type: boolean, description: Delete for real. Without it the call only previews. }
+    MergeCategoriesRequest:
+      type: object
+      required: [from, into]
+      properties:
+        from: { type: string }
+        into: { type: string }
+    CategoryChange:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [renamed, removed, merged, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+    CategoryDeletion:
+      type: object
+      required: [outcome, open, bought]
+      properties:
+        outcome: { type: string, enum: [preview, deleted, unchanged] }
+        category: { $ref: "#/components/schemas/Category" }
+        open: { type: integer, description: Open items of the category that the caller can see. They get no category. }
+        bought: { type: integer, description: Bought items; they keep their history without a category. }
     CategoryList:
       type: object
       required: [categories]

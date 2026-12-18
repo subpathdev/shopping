@@ -22,7 +22,7 @@ import (
 func start(t *testing.T, dir string) (*app, *httptest.Server) {
 	t.Helper()
 	cfg, err := config.Load(func(k string) string {
-		return map[string]string{"DATA_DIR": filepath.Join(dir, "data")}[k]
+		return map[string]string{"DATA_DIR": filepath.Join(dir, "data"), "AUTH_MODE": "dev"}[k]
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +151,8 @@ func TestToolsMatchSnapshot(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Errorf("tools/list differs from %s. If the change is intended, run\n\tgo test ./cmd/shopping -update\nand review the diff.", path)
 	}
-	if len(res.Tools) != 8 {
-		t.Errorf("%d tools, ADR-0027 has eight", len(res.Tools))
+	if len(res.Tools) != 12 {
+		t.Errorf("%d tools, ADR-0027 has eight, ADR-0029 four category tools", len(res.Tools))
 	}
 }
 

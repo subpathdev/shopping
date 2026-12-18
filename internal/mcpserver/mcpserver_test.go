@@ -44,6 +44,22 @@ func (r *recordingShopping) Categories(_ context.Context, l shopping.Language) (
 	return nil, nil
 }
 
+func (r *recordingShopping) RenameCategory(context.Context, shopping.RenameCategory) (shopping.CategoryChange, error) {
+	return shopping.CategoryChange{}, nil
+}
+
+func (r *recordingShopping) RemoveCategoryName(context.Context, shopping.RemoveCategoryName) (shopping.CategoryChange, error) {
+	return shopping.CategoryChange{}, nil
+}
+
+func (r *recordingShopping) DeleteCategory(context.Context, shopping.DeleteCategory) (shopping.CategoryDeletion, error) {
+	return shopping.CategoryDeletion{}, nil
+}
+
+func (r *recordingShopping) MergeCategories(context.Context, shopping.MergeCategories) (shopping.CategoryChange, error) {
+	return shopping.CategoryChange{}, nil
+}
+
 func (r *recordingShopping) SaveCategory(_ context.Context, s shopping.SaveCategory) (shopping.SavedCategory, error) {
 	r.saved = s
 	return shopping.SavedCategory{}, nil
@@ -73,7 +89,7 @@ type session func(tool string, args map[string]any) (*mcp.CallToolResult, string
 
 func shoppingSession(t *testing.T, s shopping.Service) session {
 	t.Helper()
-	ctx := context.Background()
+	ctx := shoppingtest.Context(context.Background())
 	ct, st := mcp.NewInMemoryTransports()
 	srv := New(s, "test", slog.New(slog.DiscardHandler)).MCP()
 	if _, err := srv.Connect(ctx, st, nil); err != nil {
@@ -328,16 +344,20 @@ func (failing) Update(context.Context, func(shopping.Shop) (shopping.Shop, error
 
 func TestToolAnnotationsAndErrors(t *testing.T) {
 	want := map[string]struct{ readOnly, destructive, idempotent bool }{
-		"add_items":       {idempotent: true},
-		"list_items":      {readOnly: true, idempotent: true},
-		"list_categories": {readOnly: true, idempotent: true},
-		"save_category":   {idempotent: true},
-		"check_items":     {idempotent: true},
-		"update_items":    {idempotent: true},
-		"remove_items":    {destructive: true},
-		"clear_bought":    {idempotent: true},
+		"add_items":            {idempotent: true},
+		"list_items":           {readOnly: true, idempotent: true},
+		"list_categories":      {readOnly: true, idempotent: true},
+		"save_category":        {idempotent: true},
+		"rename_category":      {idempotent: true},
+		"remove_category_name": {destructive: true},
+		"delete_category":      {destructive: true},
+		"merge_categories":     {destructive: true},
+		"check_items":          {idempotent: true},
+		"update_items":         {idempotent: true},
+		"remove_items":         {destructive: true},
+		"clear_bought":         {idempotent: true},
 	}
-	ctx := context.Background()
+	ctx := shoppingtest.Context(context.Background())
 	ct, st := mcp.NewInMemoryTransports()
 	svc := shopping.NewService(failing{}, shoppingtest.NewClock(time.Now()), shopping.Settings{})
 	srv := New(svc, "test", slog.New(slog.DiscardHandler)).MCP()
@@ -372,5 +392,23 @@ func TestToolAnnotationsAndErrors(t *testing.T) {
 		if got := r.Content[0].(*mcp.TextContent).Text; strings.Contains(got, "secret") || !strings.Contains(got, "try again later") {
 			t.Errorf("%s: %q", tool, got)
 		}
+	}
+}
+
+func TestNoCallerIsRefusedWithAMessage(t *testing.T) {
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	srv := New(realService(), "test", slog.New(slog.DiscardHandler)).MCP()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_items"})
+	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "not signed in") {
+		t.Errorf("%v %v", res, err)
 	}
 }
