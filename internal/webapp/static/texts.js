@@ -4,7 +4,7 @@ export const TEXT = {
   de: {
     title: 'Einkauf', all: 'Alle', none: 'Ohne', today: 'Heute', tomorrow: 'Morgen', date: 'Datum', until: 'bis',
     nothing: 'Nichts zu kaufen.', nothingHere: 'Hier ist nichts zu kaufen.', noList: 'Noch keine Liste. Einmal mit Netz öffnen.',
-    later: (n) => `${n} weitere für später`, showAll: 'Alle zeigen', bought: (n) => `Gekauft (${n})`, clear: 'Erledigte entfernen',
+    later: (n) => `${n} weitere für später`, nothingFor: (d) => `Nichts für ${d}.`, laterShort: (n) => `${n} später.`, showAll: 'Alle zeigen', bought: (n) => `Gekauft (${n})`, clear: 'Erledigte entfernen',
     noCategory: 'Keine Kategorie', toSync: (n) => `${n} offen`, notSynced: 'Nicht synchron', synced: 'Synchron', syncNow: 'Jetzt synchronisieren',
     boughtOne: (n) => `${n} gekauft`, removedOne: (n) => `${n} entfernt`, undo: 'Rückgängig',
     dropped: (e) => `Änderung vom Server abgelehnt: ${e}`, refused: (n) => (n > 1 ? `${n} Änderungen abgelehnt.` : 'Eine Änderung abgelehnt.'),
@@ -20,7 +20,7 @@ export const TEXT = {
   en: {
     title: 'Shopping', all: 'All', none: 'None', today: 'Today', tomorrow: 'Tomorrow', date: 'Date', until: 'until',
     nothing: 'Nothing to buy.', nothingHere: 'Nothing to buy here.', noList: 'No list yet. Open once with signal.',
-    later: (n) => `${n} more for later`, showAll: 'Show all', bought: (n) => `Bought (${n})`, clear: 'Clear bought',
+    later: (n) => `${n} more for later`, nothingFor: (d) => `Nothing for ${d}.`, laterShort: (n) => `${n} later.`, showAll: 'Show all', bought: (n) => `Bought (${n})`, clear: 'Clear bought',
     noCategory: 'No category', toSync: (n) => `${n} to sync`, notSynced: 'Not synced', synced: 'Synced', syncNow: 'Tap to sync now',
     boughtOne: (n) => `${n} bought`, removedOne: (n) => `${n} removed`, undo: 'Undo',
     dropped: (e) => `Dropped a change the server refused: ${e}`, refused: (n) => `${n} change${n > 1 ? 's were' : ' was'} refused by the server.`,

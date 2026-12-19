@@ -73,6 +73,28 @@ export function items(form) {
   };
 }
 
+// fitToKeyboard makes a sheet no taller than the room above the on-screen
+// keyboard and keeps it sitting on the keyboard: with the visual viewport
+// smaller than the layout viewport (Chrome that does not resize the page for
+// the keyboard) its bottom edge is moved up by the difference.
+export function fitToKeyboard(dlg) {
+  const vv = window.visualViewport;
+  const fit = () => {
+    if (!dlg.open) return;
+    const h = vv ? vv.height : window.innerHeight;
+    const inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    dlg.style.setProperty('--sheet-max', `${Math.floor(h)}px`);
+    dlg.style.marginBottom = `${Math.round(inset)}px`;
+  };
+  if (vv) {
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+  }
+  window.addEventListener('resize', fit);
+  dlg.addEventListener('toggle', fit);
+  new MutationObserver(fit).observe(dlg, { attributes: true, attributeFilter: ['open'] });
+}
+
 // addSheet builds the dialog. ctx() says what the list shows right now;
 // onAdd(items) queues them (at most 50 at a time).
 export function addSheet(lang, { ctx, onAdd }) {
@@ -145,9 +167,20 @@ export function addSheet(lang, { ctx, onAdd }) {
   const submit = el('button', 'primary', t.add);
   submit.type = 'submit';
 
-  form.append(head, nameLabel, name, hint, qtyLabel, catLabel, row, days, picker, privLabel, status, submit);
+  // The middle scrolls; the head (Done) and the foot (Add) always stay in view.
+  const body = el('div', 'sheet-body');
+  body.append(nameLabel, name, hint, qtyLabel, catLabel, row, days, picker, privLabel);
+  const foot = el('div', 'sheet-foot');
+  foot.append(status, submit);
+  form.append(head, body, foot);
   dlg.append(form);
   document.body.append(dlg);
+  fitToKeyboard(dlg);
+  // A field that gets focus (the keyboard opens) is scrolled into the visible part.
+  form.addEventListener('focusin', (e) => {
+    const f = e.target;
+    setTimeout(() => f.scrollIntoView?.({ block: 'nearest' }), 250);
+  });
 
   let date = '';
   const dayOf = (d) => new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${d}T00:00:00`));
@@ -189,13 +222,21 @@ export function addSheet(lang, { ctx, onAdd }) {
     paintDays();
   });
   name.addEventListener('input', () => { hint.hidden = parseNames(name.value).length < 2; });
-  // Enter adds; a new line is for pasting (or Shift+Enter).
+  // Enter adds; a new line is for pasting (or Shift+Enter). Phone keyboards
+  // often send no usable keydown, so the line break itself is caught, too.
   name.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       form.requestSubmit();
     }
   });
+  name.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertLineBreak') {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  // Enter in the quantity field adds as well (a form with a button does that by itself).
   done.addEventListener('click', () => dlg.close());
 
   form.addEventListener('submit', (e) => {
@@ -252,6 +293,7 @@ export function pickSheet(lang, { ctx }) {
   const dlg = el('dialog', 'sheet');
   dlg.id = 'pick-sheet';
   document.body.append(dlg);
+  fitToKeyboard(dlg);
   let settle = null;
   const close = (value) => {
     const s = settle;

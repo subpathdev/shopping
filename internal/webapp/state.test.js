@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY, ownerKey, pickLanguage, reconcile, showable, signedOut, chunks, moveName, parseNames, sameOrder, sortedNames,
+  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY, languageOf, ownerKey, pickLanguage, reconcile, showable, signedOut, chunks, moveName, parseNames, sameOrder, sortedNames,
   unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './static/state.js';
 
@@ -286,4 +286,24 @@ test('showable: never when signed out, not from an unrecorded copy, yes from a k
   assert.equal(showable({ ...kept(), owner: '' }, false), false);
   assert.equal(showable(kept(), false), true);
   assert.equal(showable(signedOut(kept()), false), true, 'nothing in it, so nothing to hide');
+});
+
+test('language: a member with none of their own gets the household\'s, whatever the phone says', () => {
+  // What /api/v1/me answers for a member who never chose: no language, but the household's.
+  const me = { subject: 'jan', member: true, household: { id: 1, default_language: 'de' } };
+  assert.equal(languageOf(me), 'de');
+  assert.equal(pickLanguage(languageOf(me), 'en-US'), 'de', 'an English phone does not decide once the server says de');
+  assert.equal(languageOf({ ...me, language: 'en' }), 'en', 'the member\'s own wins over the household\'s');
+  assert.equal(languageOf({ subject: 'x', member: false }), '', 'no household yet: the phone decides');
+  assert.equal(languageOf(null), '');
+});
+
+test('tabs: a tab the day filter empties still says how many wait', () => {
+  const all = [item('a', '', 'Supermarkt', 1, '2026-12-30'), item('b', '', 'Supermarkt', 1, '2026-12-31'), item('c')];
+  const t = tabs(cats, [], all);
+  assert.deepEqual([t[0].count, t[0].total], [0, 3]);
+  const sm = t.find((x) => x.key === '1');
+  assert.deepEqual([sm.count, sm.total], [0, 2]);
+  const same = tabs(cats, all);
+  assert.deepEqual([same[0].count, same[0].total], [3, 3], 'without a filter both are the same');
 });
