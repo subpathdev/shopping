@@ -77,3 +77,11 @@ li .del { flex: none; width: 3.6rem; border: 0; background: none; color: var(--m
 #account { max-width: 32rem; width: 92vw; } #account button, #account select { min-height: 2.5rem; margin: 0.2rem; }
 #account input { width: 100%; }
 #categories { max-width: 40rem; width: 94vw; } #categories button { min-height: 2.2rem; margin: 0.15rem; } #categories li { margin-bottom: 0.8rem; }
+
+/* Signed out: only the sign-in screen, nothing of the list */
+#signed-out { display: none; padding: 3rem 1.5rem; text-align: center; }
+#signed-out h2 { margin: 0 0 0.5rem; font-size: 1.3rem; text-transform: none; letter-spacing: 0; color: var(--fg); }
+#signed-out p { margin: 0 0 1.5rem; color: var(--muted); }
+#signin { min-height: 3.2rem; padding: 0 2rem; border: 0; border-radius: 0.8rem; background: var(--accent); color: var(--accent-fg); font-weight: 700; }
+body.signed-out #signed-out { display: block; }
+body.signed-out #days, body.signed-out #tabs, body.signed-out #open, body.signed-out #bought-section, body.signed-out #add, body.signed-out #status, body.signed-out #account-open, body.signed-out #toast { display: none; }

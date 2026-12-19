@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY,
+  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY, ownerKey, pickLanguage, reconcile, showable, signedOut,
   unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './static/state.js';
 
@@ -183,4 +183,68 @@ test('private items are kept apart from public ones of the same name', () => {
   const next = applyOp(l, { type: 'add', items: [{ name: 'Gift', private: false }] }, cats);
   assert.deepEqual(names(next.open), ['gift', 'milk', 'Gift']);
   assert.equal(applyOp(l, { type: 'add', items: [{ name: 'GIFT', private: true, quantity: '2' }] }, cats).open[0].quantity, '2');
+});
+
+test('language: the member\'s saved one wins over the phone, then the phone, then German', () => {
+  assert.equal(pickLanguage('de', 'en-US'), 'de', 'saved de overrides an English browser');
+  assert.equal(pickLanguage('en', 'de-DE'), 'en');
+  assert.equal(pickLanguage('', 'en-GB'), 'en');
+  assert.equal(pickLanguage('', 'fr'), 'de');
+  assert.equal(pickLanguage('', ''), 'de');
+  assert.equal(pickLanguage(undefined, undefined), 'de');
+  assert.equal(pickLanguage('fr', 'en'), 'en', 'a language the app has no texts in is ignored');
+});
+
+const kept = () => ({
+  server: list([item('milk')], [item('salt')]), categories: cats, queue: [newOp('add', { items: [{ name: 'secret gift' }] }, 'op-00000001')], synced: true, owner: 'jan|1',
+});
+
+test('signedOut: no list, no categories, nothing to show; the queue and the owner stay', () => {
+  const s = signedOut(kept());
+  assert.deepEqual(s.server, emptyList());
+  assert.deepEqual(s.categories, []);
+  assert.equal(s.synced, false);
+  assert.equal(s.queue.length, 1);
+  assert.equal(s.owner, 'jan|1');
+  assert.equal(JSON.stringify(s).includes('milk'), false, 'no item name is left in what is stored');
+  assert.equal(JSON.stringify({ ...s, queue: [] }).includes('salt'), false);
+});
+
+test('reconcile: the same account keeps its copy', () => {
+  const r = reconcile(kept(), 'jan|1');
+  assert.equal(r.wiped, false);
+  assert.deepEqual(names(r.state.server.open), ['milk']);
+});
+
+test('reconcile: another account, or another household, gets none of the copy and none of the queue', () => {
+  for (const key of ['eve|1', 'jan|2']) {
+    const r = reconcile(kept(), key);
+    assert.equal(r.wiped, true);
+    assert.deepEqual(r.state.server, emptyList());
+    assert.deepEqual(r.state.categories, []);
+    assert.deepEqual(r.state.queue, []);
+    assert.equal(r.state.owner, key);
+    assert.equal(r.state.synced, false);
+  }
+});
+
+test('reconcile: a copy made before accounts were recorded loses its list but keeps its queue', () => {
+  const old = { ...kept(), owner: '' };
+  const r = reconcile(old, 'jan|1');
+  assert.equal(r.wiped, true);
+  assert.deepEqual(r.state.server, emptyList());
+  assert.equal(r.state.queue.length, 1);
+  assert.equal(r.state.owner, 'jan|1');
+});
+
+test('ownerKey: subject and household; none is 0', () => {
+  assert.equal(ownerKey({ subject: 'abc', household: { id: 7 } }), 'abc|7');
+  assert.equal(ownerKey({ subject: 'abc' }), 'abc|0');
+});
+
+test('showable: never when signed out, not from an unrecorded copy, yes from a known one or an empty one', () => {
+  assert.equal(showable(kept(), true), false);
+  assert.equal(showable({ ...kept(), owner: '' }, false), false);
+  assert.equal(showable(kept(), false), true);
+  assert.equal(showable(signedOut(kept()), false), true, 'nothing in it, so nothing to hide');
 });

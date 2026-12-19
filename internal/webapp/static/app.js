@@ -1,7 +1,8 @@
 import {
   badOperation, categoriesFromWire, emptyList, fromWire, inTab, limit, MAX_OPS, neighbour, newOp, settle, shown, tabs, today,
-  TODAY, unknownCategories, validateDate, validateName, validateQuantity, view,
+  TODAY, unknownCategories, validateDate, validateName, validateQuantity, view, ownerKey, pickLanguage, reconcile, showable, signedOut,
 } from './state.js';
+import { TEXT as ALL_TEXT } from './texts.js';
 import { categoryScreen } from './categories.js';
 import { accountScreen, inviteCode, loginURL, redeem } from './account.js';
 
@@ -9,34 +10,14 @@ const STORE = 'shopping.v2';
 const TAB_STORE = 'shopping.tab';
 const POLL_MS = 30000;
 const RETRY_MS = [3000, 10000, 30000, 60000];
-// German unless the phone says English; the server falls back to its own
-// default (de) for a language it has no category names in.
-const LANG = (navigator.language || 'de').toLowerCase().startsWith('en') ? 'en' : 'de';
+const LANG_STORE = 'shopping.lang';
+const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+// The language is the member's own (kept here from /api/v1/me, so the start
+// without signal has it), else the phone's, else German; the server falls
+// back to its own default (de) for a language it has no category names in.
+const LANG = pickLanguage(stored(LANG_STORE), navigator.language);
 
-const TEXT = {
-  de: {
-    title: 'Einkauf', all: 'Alle', none: 'Ohne', today: 'Heute', tomorrow: 'Morgen', date: 'Datum', until: 'bis',
-    nothing: 'Nichts zu kaufen.', nothingHere: 'Hier ist nichts zu kaufen.', noList: 'Noch keine Liste. Einmal mit Netz öffnen.',
-    later: (n) => `${n} weitere für später`, showAll: 'Alle zeigen', bought: (n) => `Gekauft (${n})`, clear: 'Erledigte entfernen',
-    noCategory: 'Keine Kategorie', toSync: (n) => `${n} offen`, notSynced: 'Nicht synchron', synced: 'Synchron', syncNow: 'Jetzt synchronisieren',
-    boughtOne: (n) => `${n} gekauft`, removedOne: (n) => `${n} entfernt`, undo: 'Rückgängig',
-    dropped: (e) => `Änderung vom Server abgelehnt: ${e}`, refused: (n) => (n > 1 ? `${n} Änderungen abgelehnt.` : 'Eine Änderung abgelehnt.'),
-    unknownCat: (c) => `Unbekannte Kategorie: ${c}. Der Artikel hat keine.`, back: (n) => `Zurück auf die Liste: ${n}`, remove: (n) => `Entfernen: ${n}`, tick: (n) => `Gekauft: ${n}`,
-    signIn: 'Anmelden', noHousehold: 'Du bist in keinem Haushalt. Öffne einen Einladungslink.', account: 'Konto',
-    private: 'Nur für mich', privateMark: 'Nur für dich sichtbar', enterName: 'Name eingeben.', nameLong: 'Der Name ist zu lang.', qtyLong: 'Die Menge ist zu lang.', badDate: 'Das Datum muss JJJJ-MM-TT sein.',
-  },
-  en: {
-    title: 'Shopping', all: 'All', none: 'None', today: 'Today', tomorrow: 'Tomorrow', date: 'Date', until: 'until',
-    nothing: 'Nothing to buy.', nothingHere: 'Nothing to buy here.', noList: 'No list yet. Open once with signal.',
-    later: (n) => `${n} more for later`, showAll: 'Show all', bought: (n) => `Bought (${n})`, clear: 'Clear bought',
-    noCategory: 'No category', toSync: (n) => `${n} to sync`, notSynced: 'Not synced', synced: 'Synced', syncNow: 'Tap to sync now',
-    boughtOne: (n) => `${n} bought`, removedOne: (n) => `${n} removed`, undo: 'Undo',
-    dropped: (e) => `Dropped a change the server refused: ${e}`, refused: (n) => `${n} change${n > 1 ? 's were' : ' was'} refused by the server.`,
-    unknownCat: (c) => `Unknown category: ${c}. The item has none.`, back: (n) => `Put back on the list: ${n}`, remove: (n) => `Remove ${n}`, tick: (n) => `Bought: ${n}`,
-    signIn: 'Sign in', noHousehold: 'You are in no household. Open an invite link.', account: 'Account',
-    private: 'Only for me', privateMark: 'Only you can see this', enterName: 'Enter a name.', nameLong: 'The name is too long.', qtyLong: 'The quantity is too long.', badDate: 'The date must be YYYY-MM-DD.',
-  },
-}[LANG];
+const TEXT = ALL_TEXT[LANG];
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -58,13 +39,15 @@ let retryTimer = null;
 let lastSync = null;
 let categoriesAt = 0;
 let needsLogin = false;
+// Whether /api/v1/me has said whose copy this is, in this run of the page.
+let ownerChecked = false;
 
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE));
-    if (s && s.server && Array.isArray(s.queue) && Array.isArray(s.categories)) return s;
+    if (s && s.server && Array.isArray(s.queue) && Array.isArray(s.categories)) return { owner: '', ...s };
   } catch { /* a broken copy is as good as none */ }
-  return { server: emptyList(), categories: [], queue: [], synced: false };
+  return { server: emptyList(), categories: [], queue: [], synced: false, owner: '' };
 }
 
 function save() {
@@ -111,6 +94,15 @@ function setFilter(f) {
 }
 
 function render() {
+  const signedIn = showable(state, needsLogin);
+  document.body.classList.toggle('signed-out', needsLogin);
+  if (!signedIn) {
+    // Nothing of the list may show: no items, counts, names or tabs.
+    for (const id of ['open', 'tabs', 'bought']) $(id).replaceChildren();
+    $('bought-section').hidden = true;
+    renderStatus();
+    return;
+  }
   const list = view(state.server, state.queue, state.categories);
   const day = today();
   const lim = limit(filter, day);
@@ -253,6 +245,57 @@ async function loadCategories() {
   if (res.ok) state.categories = categoriesFromWire(await res.json());
 }
 
+// leave is what a 401, or signing out, does: the list and the categories are
+// wiped from the phone at once and only the sign-in screen is left. The
+// queue stays, unseen, and is sent after the next sign-in (if it is the same
+// account); caches of the service worker never held API data, and any that
+// did are emptied.
+function leave() {
+  state = signedOut(state);
+  needsLogin = true;
+  ownerChecked = false;
+  save();
+  render();
+  if (globalThis.caches) {
+    caches.keys().then((keys) => Promise.all(keys.map(async (k) => {
+      const c = await caches.open(k);
+      for (const r of await c.keys()) if (new URL(r.url).pathname.startsWith('/api/')) await c.delete(r);
+    }))).catch(() => { /* nothing to clean */ });
+  }
+}
+
+// checkOwner asks who is signed in, drops a copy that belongs to someone
+// else, and takes over the language of the account. False if nothing more
+// should happen now (signed out).
+async function checkOwner() {
+  const res = await fetch('/api/v1/me', { cache: 'no-store' });
+  if (res.status === 401) { leave(); return false; }
+  if (!res.ok) throw new Error(`status ${res.status}`);
+  const me = await res.json();
+  needsLogin = false;
+  useLanguage(me.language || '');
+  const r = reconcile(state, ownerKey(me));
+  state = r.state;
+  ownerChecked = true;
+  save();
+  render();
+  return true;
+}
+
+// useLanguage keeps the member's own language for the next start, and
+// reloads the page once if it is not the one on screen.
+function useLanguage(lang) {
+  try {
+    if (lang) localStorage.setItem(LANG_STORE, lang); else localStorage.removeItem(LANG_STORE);
+  } catch { /* fine */ }
+  if (pickLanguage(lang, navigator.language) !== LANG) {
+    // The category names on the phone are in the old language.
+    state.categories = [];
+    save();
+    location.reload();
+  }
+}
+
 // sync sends the queue (or just asks for the list if it is empty) and takes
 // the server's list back. Without signal it keeps the queue and tries again
 // later; an operation the server refuses for good is dropped.
@@ -261,6 +304,9 @@ async function sync() {
   syncing = true;
   clearTimeout(retryTimer);
   try {
+    // Nothing is sent, and no list is taken, before it is known whose copy
+    // this is: a copy of another account is dropped first.
+    if (!ownerChecked && !(await checkOwner())) { syncing = false; return; }
     const sent = state.queue.slice(0, MAX_OPS);
     let res;
     if (sent.length > 0) {
@@ -290,12 +336,8 @@ async function sync() {
       return sync();
     }
     if (res.status === 401) {
-      // Signed out. With no list on the phone there is nothing to show: sign in
-      // at once. Otherwise keep working offline-style and let the status button sign in.
       syncing = false;
-      needsLogin = true;
-      if (!state.synced) { location.href = loginURL('/'); return; }
-      renderStatus();
+      leave();
       return;
     }
     if (res.status === 403) {
@@ -388,6 +430,7 @@ $('add').addEventListener('submit', (e) => {
   f.name.focus();
 });
 $('clear').addEventListener('click', () => push('clear', /^\d+$/.test(tab) ? { category: tab } : {}));
+$('signin').addEventListener('click', () => { location.href = loginURL('/'); });
 $('status').addEventListener('click', () => {
   if (needsLogin) { location.href = loginURL('/'); return; }
   retry = 0; sync();
@@ -404,13 +447,21 @@ if ('serviceWorker' in navigator) {
 document.documentElement.lang = LANG;
 $('private-text').textContent = TEXT.private;
 $('title').textContent = TEXT.title;
+$('signin-title').textContent = TEXT.signInTitle;
+$('signin-text').textContent = TEXT.signInText;
+$('signin').textContent = TEXT.signIn;
 if (LANG === 'en') {
   $('name').placeholder = 'Add an item';
   $('quantity').placeholder = 'Quantity';
   $('toggle').setAttribute('aria-label', 'More');
 }
 const cats = categoryScreen(LANG, { onChange: () => { loadCategories().then(() => { save(); sync(); }); } });
-const account = accountScreen(LANG, { onCategories: () => cats.open(), onLanguage: () => { loadCategories().then(() => { save(); render(); }); }, onGone: () => { state = { server: emptyList(), categories: [], queue: [], synced: false }; localStorage.removeItem(STORE); location.href = '/'; } });
+const account = accountScreen(LANG, { onCategories: () => cats.open(), onLanguage: (lang) => useLanguage(lang), onGone: (why) => {
+  if (why === 'signout') { leave(); return; }
+  state = { server: emptyList(), categories: [], queue: [], synced: false, owner: '' };
+  localStorage.removeItem(STORE);
+  location.href = '/';
+} });
 $('account-open').textContent = '👤';
 $('account-open').setAttribute('aria-label', TEXT.account);
 $('account-open').addEventListener('click', () => account.open());
