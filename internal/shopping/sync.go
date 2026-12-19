@@ -60,15 +60,19 @@ const (
 	opRemove
 	opClear
 	opUncheck
+	opUpdate
+	opOrder
 )
 
-// Operation is one queued change: add, check, uncheck, remove or clear bought.
+// Operation is one queued change: add, check, uncheck, remove, update, order
+// or clear bought.
 type Operation struct {
 	id       OpID
 	kind     opKind
 	items    []NewItem
 	names    []Name
 	category CategoryRef
+	changes  ItemChanges
 }
 
 // AddOperation queues Add.
@@ -90,6 +94,18 @@ func UncheckOperation(id OpID, names []Name) Operation {
 // RemoveOperation queues Remove.
 func RemoveOperation(id OpID, names []Name) Operation {
 	return Operation{id: id, kind: opRemove, names: names}
+}
+
+// UpdateOperation queues Update for the open items the names mean; the
+// names are exact. At least one field of c must be set.
+func UpdateOperation(id OpID, c ItemChanges) Operation {
+	return Operation{id: id, kind: opUpdate, names: c.Names, changes: c}
+}
+
+// OrderOperation queues Reorder: the open items of the names, exact, in this
+// order. Repeating it changes nothing.
+func OrderOperation(id OpID, names []Name) Operation {
+	return Operation{id: id, kind: opOrder, names: names}
 }
 
 // ClearOperation queues ClearBought; the zero category clears all.
@@ -174,6 +190,16 @@ func (s *syncer) apply(ctx context.Context, op Operation) (OperationResult, erro
 		var m MatchResult
 		reopen := false
 		m, err = svc.Update(ctx, ItemChanges{Names: op.names, Exact: true, Bought: &reopen})
+		r.Matched, r.Changed = m.Entries, m.Changed
+	case opUpdate:
+		var m MatchResult
+		ch := op.changes
+		ch.Exact = true
+		m, err = svc.Update(ctx, ch)
+		r.Matched, r.Changed = m.Entries, m.Changed
+	case opOrder:
+		var m MatchResult
+		m, err = svc.Reorder(ctx, Order{Names: op.names, Exact: true})
 		r.Matched, r.Changed = m.Entries, m.Changed
 	case opClear:
 		var c Cleared

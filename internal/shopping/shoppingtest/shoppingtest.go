@@ -189,6 +189,7 @@ func (m *Memory) update(ctx context.Context, id shopping.OpID, change func(shopp
 				ID: iid, Name: it.Name(), Quantity: it.Quantity(), Category: it.Category(), BuyOn: it.BuyOn(),
 				Status: it.Status(), AddedAt: it.AddedAt(), BoughtAt: it.BoughtAt(), ArchivedAt: it.ArchivedAt(),
 				AddedBy: it.AddedBy(), BoughtBy: it.BoughtBy(), Private: it.Private(),
+				Position: int64(m.nextItm), // the next place at the end, as the SQLite store does
 			}); err != nil {
 				return nil, true, err
 			}

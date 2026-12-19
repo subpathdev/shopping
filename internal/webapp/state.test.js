@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY,
+  addDays, applyOp, badOperation, categoriesFromWire, dayFilter, emptyList, fromWire, inTab, limit, neighbour, newId, newOp, resolve, settle, shown, tabs, today, TODAY, chunks, moveName, parseNames, sameOrder, sortedNames,
   unknownCategories, validateDate, validateName, validateQuantity, view,
 } from './static/state.js';
 
@@ -141,18 +141,18 @@ const shop = () => list([
   item('juice', '', 'Supermarkt', 1, '2026-12-22'), item('soap', '', 'Supermarkt', 1, '2026-12-16'), item('tea', '', 'Supermarkt', 1, '2026-12-19'),
 ]);
 
-test('shown: grouped by category with none last, by date with the undated last, overdue marked, later ones counted', () => {
+test('shown: grouped by category with none last, in the household order, overdue marked, later ones counted', () => {
   const day = '2026-12-17';
   const all = shown(shop(), { mode: 'all', date: '' }, 'all', day);
   assert.deepEqual(all.groups.map((x) => [x.category, names(x.items)]), [
-    ['Supermarkt', ['soap', 'tea', 'juice', 'milk']], ['Möbelhaus', ['lamp']], ['ohne Kategorie', ['nutmeg']],
+    ['Supermarkt', ['milk', 'juice', 'soap', 'tea']], ['Möbelhaus', ['lamp']], ['ohne Kategorie', ['nutmeg']],
   ]);
-  assert.deepEqual(all.groups[0].items.map((i) => i.overdue), [true, false, false, false]);
+  assert.deepEqual(all.groups[0].items.map((i) => i.overdue), [false, false, true, false]);
   const today1 = shown(shop(), TODAY, 'all', day);
-  assert.deepEqual(today1.groups.map((x) => names(x.items)), [['soap', 'milk'], ['lamp'], ['nutmeg']]);
+  assert.deepEqual(today1.groups.map((x) => names(x.items)), [['milk', 'soap'], ['lamp'], ['nutmeg']]);
   assert.equal(today1.hidden, 2);
   const week = shown(shop(), { mode: 'date', date: '2026-12-20' }, '1', day);
-  assert.deepEqual(week.groups.map((x) => names(x.items)), [['soap', 'tea', 'milk']]);
+  assert.deepEqual(week.groups.map((x) => names(x.items)), [['milk', 'soap', 'tea']]);
   assert.equal(week.hidden, 1, 'the day filter hides juice; other tabs do not count');
   assert.deepEqual(shown(shop(), TODAY, 'none', day).groups.map((x) => names(x.items)), [['nutmeg']]);
 });
@@ -183,4 +183,43 @@ test('private items are kept apart from public ones of the same name', () => {
   const next = applyOp(l, { type: 'add', items: [{ name: 'Gift', private: false }] }, cats);
   assert.deepEqual(names(next.open), ['gift', 'milk', 'Gift']);
   assert.equal(applyOp(l, { type: 'add', items: [{ name: 'GIFT', private: true, quantity: '2' }] }, cats).open[0].quantity, '2');
+});
+
+test('order: the named items take their own places in the new order, the others stay', () => {
+  const l = list([item('a'), item('x'), item('b'), item('y'), item('c')]);
+  const next = applyOp(l, { type: 'order', names: ['c', 'a', 'b'] });
+  assert.deepEqual(names(next.open), ['c', 'x', 'a', 'y', 'b']);
+  assert.deepEqual(names(applyOp(next, { type: 'order', names: ['c', 'a', 'b'] }).open), ['c', 'x', 'a', 'y', 'b'], 'twice is the same');
+  assert.deepEqual(names(applyOp(l, { type: 'order', names: ['nope', 'b', 'a'] }).open), ['b', 'x', 'a', 'y', 'c'], 'unknown names are skipped');
+});
+
+test('add goes to the end of its group; the date does not sort', () => {
+  let l = list([item('a', '', 'Supermarkt', 1, '2026-12-30'), item('b', '', 'Supermarkt', 1)]);
+  l = applyOp(l, { type: 'add', items: [{ name: 'c', category: '1', buy_on: '2026-12-01' }] }, cats);
+  assert.deepEqual(shown(l, { mode: 'all', date: '' }, 'all', '2026-12-17').groups[0].items.map((i) => i.name), ['a', 'b', 'c']);
+});
+
+test('update sets fields on several items, an empty one clears, an unknown category changes nothing', () => {
+  const l = list([item('a', '1', 'Supermarkt', 1, '2026-12-30'), item('b'), item('c')]);
+  let n = applyOp(l, { type: 'update', names: ['a', 'b'], changes: { buy_on: '2026-12-20', category: 'Ikea' } }, cats);
+  assert.deepEqual(n.open.map((i) => [i.buyOn, i.category, i.categoryId]), [['2026-12-20', 'Möbelhaus', 3], ['2026-12-20', 'Möbelhaus', 3], ['', '', null]]);
+  n = applyOp(n, { type: 'update', names: ['a'], changes: { buy_on: '', category: '', quantity: '' } }, cats);
+  assert.deepEqual([n.open[0].buyOn, n.open[0].categoryId, n.open[0].quantity], ['', null, '']);
+  n = applyOp(l, { type: 'update', names: ['a'], changes: { category: 'Nowhere' } }, cats);
+  assert.equal(n.open[0].categoryId, 1);
+});
+
+test('parseNames splits lines, commas and semicolons and drops empty and repeated names', () => {
+  assert.deepEqual(parseNames('milk, bread\n\n butter ;Milk,  '), ['milk', 'bread', 'butter']);
+  assert.deepEqual(parseNames('  '), []);
+  assert.deepEqual(parseNames('2 l milk'), ['2 l milk']);
+});
+
+test('chunks, moveName, sortedNames, sameOrder', () => {
+  assert.deepEqual(chunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(moveName(['a', 'b', 'c'], 'b', -1), ['b', 'a', 'c']);
+  assert.deepEqual(moveName(['a', 'b', 'c'], 'a', -1), ['a', 'b', 'c']);
+  assert.deepEqual(moveName(['a', 'b', 'c'], 'c', 1), ['a', 'b', 'c']);
+  assert.deepEqual(sortedNames(['cheese', 'butter', 'Äpfel', 'Bread'], 'de'), ['Äpfel', 'Bread', 'butter', 'cheese']);
+  assert.ok(sameOrder(['a', 'b'], ['a', 'b']) && !sameOrder(['a', 'b'], ['b', 'a']));
 });

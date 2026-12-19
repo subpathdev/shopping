@@ -610,7 +610,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List the shopping list: the open items grouped by category (name in language, plus the ID), then by buy-on date with the undated last; items without a category come last; overdue dates are marked. on_or_before limits it to items due up to that day plus the undated ones; category limits it to one category. include_bought adds the bought items. Read-only.",
+    "description": "List the shopping list: the open items grouped by category (name in language, plus the ID), in the household's own order inside a category (new items last, the date does not sort); items without a category come last; overdue dates are marked. on_or_before limits it to items due up to that day plus the undated ones; category limits it to one category. include_bought adds the bought items. Read-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -703,7 +703,7 @@
                 "type": "integer"
               },
               "items": {
-                "description": "By buy-on date, the undated last.",
+                "description": "In the household's own order, new items last.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {

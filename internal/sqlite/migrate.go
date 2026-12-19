@@ -131,6 +131,19 @@ CREATE TABLE session (
 ) STRICT;
 CREATE INDEX session_expires ON session (expires_at);
 `,
+	// 4: the manual order of the list. position is unique within a household
+	// (a new item gets the next one when it is stored) and only its order
+	// means something. Existing items keep what the list showed so far:
+	// by category, then by date with the undated last.
+	`
+ALTER TABLE items ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+WITH ranked AS (
+	SELECT id, ROW_NUMBER() OVER (PARTITION BY household_id ORDER BY category_id IS NULL, category_id, buy_on IS NULL, buy_on, id) AS rn
+	FROM items
+)
+UPDATE items SET position = (SELECT rn FROM ranked WHERE ranked.id = items.id);
+CREATE INDEX items_position ON items (household_id, position);
+`,
 }
 
 // migrateTo brings the database up to version n, in one transaction (Open

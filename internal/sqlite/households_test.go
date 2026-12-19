@@ -565,3 +565,86 @@ func TestCategoryDeleteAndMergeReachPrivateItemsOfOthers(t *testing.T) {
 		t.Errorf("after the delete jessi sees %q", got)
 	}
 }
+
+func TestOrderIsPerHouseholdAndPrivateSafe(t *testing.T) {
+	w := newWorld(t)
+	jan := w.login(t, "sub-jan", "Jan")
+	jessi := w.join(t, jan, shopping.JoinInvite(), "sub-jessi", "Jessi")
+	other := w.join(t, jan, shopping.NewHouseholdInvite(), "sub-other", "Other")
+	addTo(t, w, jan, false, "milk")
+	addTo(t, w, jan, true, "gift")
+	addTo(t, w, jessi, false, "bread")
+	addTo(t, w, other, false, "milk")
+	names := func(ns ...string) []shopping.Name {
+		var out []shopping.Name
+		for _, n := range ns {
+			out = append(out, name(t, n))
+		}
+		return out
+	}
+	eq := func(what string, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s: got %q want %q", what, got, want)
+		}
+	}
+	eq("jan, own private item between", w.listed(t, jan), "milk@ohne Kategorie/Jan, gift@ohne Kategorie/Jan, bread@ohne Kategorie/Jessi")
+	eq("jessi never sees it", w.listed(t, jessi), "milk@ohne Kategorie/Jan, bread@ohne Kategorie/Jessi")
+
+	// Jessi puts bread first; Jan's gift keeps its place after milk, so Jan
+	// sees milk's old place taken by bread and gift still between them.
+	if _, err := w.svc.Reorder(jessi, shopping.Order{Names: names("bread", "milk"), Exact: true}); err != nil {
+		t.Fatal(err)
+	}
+	eq("jessi", w.listed(t, jessi), "bread@ohne Kategorie/Jessi, milk@ohne Kategorie/Jan")
+	eq("jan", w.listed(t, jan), "bread@ohne Kategorie/Jessi, gift@ohne Kategorie/Jan, milk@ohne Kategorie/Jan")
+	// Jan orders all three, the private one included.
+	if _, err := w.svc.Reorder(jan, shopping.Order{Names: names("gift", "milk", "bread"), Exact: true}); err != nil {
+		t.Fatal(err)
+	}
+	eq("jan after his order", w.listed(t, jan), "gift@ohne Kategorie/Jan, milk@ohne Kategorie/Jan, bread@ohne Kategorie/Jessi")
+	eq("jessi after his order", w.listed(t, jessi), "milk@ohne Kategorie/Jan, bread@ohne Kategorie/Jessi")
+	// The other household has its own order and is untouched.
+	eq("other household", w.listed(t, other), "milk@ohne Kategorie/Other")
+	// Ordering names it cannot see does nothing and does not tell.
+	res, err := w.svc.Reorder(jessi, shopping.Order{Names: names("gift", "bread"), Exact: true})
+	if err != nil || res.Changed {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestMigrationKeepsTheOrderTheListShowed(t *testing.T) {
+	path := newPath(t)
+	old, err := openAt(ctx, path, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := old.(*store).db
+	if _, err := raw.ExecContext(ctx, `INSERT INTO items (name, quantity, category_id, buy_on, status, added_at) VALUES
+		('c-undated', '', 1, NULL, 'open', '2026-12-01T10:00:00Z'),
+		('a-later', '', 1, '2026-12-22', 'open', '2026-12-01T10:00:01Z'),
+		('b-sooner', '', 1, '2026-12-19', 'open', '2026-12-01T10:00:02Z'),
+		('no-cat', '', NULL, NULL, 'open', '2026-12-01T10:00:03Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t, path)
+	rows, err := s.(*store).db.QueryContext(ctx, "SELECT name FROM items ORDER BY position")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n)
+	}
+	if strings.Join(got, ",") != "b-sooner,a-later,c-undated,no-cat" {
+		t.Errorf("order after the migration: %v", got)
+	}
+}

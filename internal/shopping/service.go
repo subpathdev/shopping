@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,19 @@ type Service interface {
 	Remove(ctx context.Context, m ByName) (MatchResult, error)
 	// ClearBought archives the bought items.
 	ClearBought(ctx context.Context, c ClearQuery) (Cleared, error)
+	// Reorder puts the open items the names mean into the given order, the
+	// way a person sorts the shop route by hand.
+	Reorder(ctx context.Context, o Order) (MatchResult, error)
+}
+
+// MaxOrderNames bounds the names of one Reorder call: a whole category.
+const MaxOrderNames = 200
+
+// Order is the input of Reorder: names in the order they should have.
+type Order struct {
+	Names []Name
+	// Exact as in ByName.
+	Exact bool
 }
 
 // NewItem is one item to add. Category and BuyOn may be zero.
@@ -133,6 +147,7 @@ var (
 	outcomeAdded         = Outcome{"added"}
 	outcomeAlreadyListed = Outcome{"already_listed"}
 	outcomeUpdated       = Outcome{"updated"}
+	outcomeOrdered       = Outcome{"ordered"}
 	outcomeUnchanged     = Outcome{"unchanged"}
 	outcomeChecked       = Outcome{"checked"}
 	outcomeReopened      = Outcome{"reopened"}
@@ -501,17 +516,10 @@ func (s *service) List(ctx context.Context, q ListQuery) (Listing, error) {
 		if len(items) == 0 {
 			continue
 		}
+		// The household's manual order; items not stored yet (position 0) last.
 		slices.SortStableFunc(items, func(a, b item) int {
-			da, db := a.rec.BuyOn, b.rec.BuyOn
-			switch {
-			case da.IsZero() && db.IsZero():
-				return 0
-			case da.IsZero():
-				return 1
-			case db.IsZero():
-				return -1
-			}
-			return compareStrings(da.String(), db.String())
+			pa, pb := positionKey(a), positionKey(b)
+			return cmp.Compare(pa, pb)
 		})
 		g := Group{Category: id, Name: noCategory(lang)}
 		if c, ok := sh.category(id); ok {
@@ -531,6 +539,14 @@ func (s *service) List(ctx context.Context, q ListQuery) (Listing, error) {
 		}
 	}
 	return out, nil
+}
+
+// positionKey sorts items by their manual position, the unstored ones last.
+func positionKey(it item) int64 {
+	if it.rec.Position == 0 {
+		return math.MaxInt64
+	}
+	return it.rec.Position
 }
 
 // noCategory is the heading of the items without a category.
@@ -674,6 +690,11 @@ func (s *service) byName(ctx context.Context, names []Name, apply func(shop) (sh
 	if err := checkBatch("names", len(names)); err != nil {
 		return MatchResult{}, err
 	}
+	return s.byNameUnbounded(ctx, names, apply)
+}
+
+// byNameUnbounded is byName for a caller that has checked the batch size.
+func (s *service) byNameUnbounded(ctx context.Context, names []Name, apply func(shop) (shop, []item, []matchRaw, bool)) (MatchResult, error) {
 	for _, n := range names {
 		if n.IsZero() {
 			return MatchResult{}, fmt.Errorf("%w: an empty name", ErrInvalid)
@@ -872,6 +893,59 @@ func (s *service) apply(r *ItemRecord, u ItemChanges, cat CategoryID) {
 	if u.Private != nil {
 		r.Private = *u.Private
 	}
+}
+
+func (s *service) Reorder(ctx context.Context, o Order) (MatchResult, error) {
+	s, err := s.scoped(ctx)
+	if err != nil {
+		return MatchResult{}, err
+	}
+	if len(o.Names) > MaxOrderNames {
+		return MatchResult{}, fmt.Errorf("%w: at most %d names to order, got %d", ErrTooLarge, MaxOrderNames, len(o.Names))
+	}
+	// byName bounds the batch at MaxBatch, which is too small for a category,
+	// so the bound is checked here and byName is given the names in parts.
+	return s.byNameUnbounded(ctx, o.Names, func(sh shop) (shop, []item, []matchRaw, bool) {
+		pool := sh.pool(item.IsOpen)
+		var raws []matchRaw
+		var hit []int
+		for _, n := range o.Names {
+			hits, cands := sh.match(pool, n, o.Exact)
+			switch {
+			case len(cands) > 0:
+				raws = append(raws, matchRaw{n, outcomeAmbiguous, cands})
+			case len(hits) == 0:
+				raws = append(raws, matchRaw{n, outcomeNotFound, nil})
+			default:
+				fresh := slices.DeleteFunc(slices.Clone(hits), func(h int) bool { return slices.Contains(hit, h) })
+				hit = append(hit, fresh...)
+				raws = append(raws, matchRaw{n, outcomeUnchanged, hits})
+			}
+		}
+		// The items take the places they hold now, in the new order, so every
+		// item that is not named, hidden private ones of others included,
+		// keeps its place relative to them.
+		places := make([]int64, len(hit))
+		for k, i := range hit {
+			places[k] = sh.items[i].rec.Position
+		}
+		slices.Sort(places)
+		did := false
+		for k, i := range hit {
+			if sh.items[i].rec.Position != places[k] {
+				sh.items[i].rec.Position = places[k]
+				did = true
+			}
+		}
+		if did {
+			for ri := range raws {
+				if raws[ri].outcome == outcomeUnchanged {
+					raws[ri].outcome = outcomeOrdered
+				}
+			}
+		}
+		return sh, sh.items, raws, did
+	})
 }
 
 func (s *service) ClearBought(ctx context.Context, q ClearQuery) (Cleared, error) {
