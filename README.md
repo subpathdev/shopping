@@ -255,10 +255,17 @@ new version replaces the old one).
   recorded, is dropped, so a second person on the same browser never sees the
   first one's list. Offline, the app opens from the copy only if a valid session
   was seen on this phone. The service worker never caches `/api/` or `/auth/`.
-- **Language:** the screen uses the member's own language (set in the account
-  screen, kept in local storage so the start without signal has it), else the
-  phone's, else German. Changing it reloads the page, so texts, dates and category
+- **Language:** the screen uses the language the server says (`/api/v1/me`: the
+  member's own, else the household's; kept in local storage so the start without
+  signal has it). The phone's language is used only for an account with no household
+  yet, else German. A newer service worker taking over reloads the page once, so a
+  cached old shell does not stay on screen. Changing it reloads the page, so texts, dates and category
   names change at once.
+- **Keyboard:** the add sheet is as tall as the room above the on-screen keyboard
+  (`interactive-widget=resizes-content` and the visual viewport): its title with
+  Done and its Add button stay in view, the fields in between scroll, and Enter on
+  the keyboard adds and keeps the sheet open.
+- **Hidden by the filter:** when the day filter keeps everything out, the list says "Nothing for today. 3 later." with a big "Show all" button, and the tabs show both numbers (`0/3`: shown / open).
 - **Day filter:** Today (the default each time the app opens: items due today or
   earlier, plus the undated), Tomorrow, a date (due up to it) or All, so what is
   planned for next week stays out of the shop trip. A line says how many items

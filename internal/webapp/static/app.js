@@ -1,6 +1,6 @@
 import {
   badOperation, categoriesFromWire, chunks, emptyList, fromWire, inTab, limit, MAX_OPS, moveName, neighbour, newOp, sameOrder, settle, shown,
-  sortedNames, tabs, today, TODAY, unknownCategories, view, ownerKey, pickLanguage, reconcile, showable, signedOut,
+  sortedNames, tabs, today, TODAY, unknownCategories, view, languageOf, ownerKey, pickLanguage, reconcile, showable, signedOut,
 } from './state.js';
 import { TEXT as ALL_TEXT } from './texts.js';
 import { addSheet, pickSheet } from './sheets.js';
@@ -119,7 +119,7 @@ function render() {
   const day = today();
   const lim = limit(filter, day);
   const dayOpen = list.open.filter((i) => lim === '' || i.buyOn === '' || i.buyOn <= lim);
-  const tabList = tabs(state.categories, dayOpen);
+  const tabList = tabs(state.categories, dayOpen, list.open);
   if (!tabList.some((t) => t.key === tab)) tab = 'all';
 
   renderDays();
@@ -146,11 +146,11 @@ function renderDays() {
 function renderTabs(tabList, list) {
   const label = (t) => (t.key === 'all' ? TEXT.all : t.key === 'none' ? TEXT.none : t.name);
   const buttons = tabList.map((t) => {
-    const b = el('button', t.count === 0 ? 'zero' : '');
+    const b = el('button', t.total === 0 ? 'zero' : '');
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(t.key === tab));
-    b.append(el('span', 'label', label(t)), el('span', 'n', String(t.count)));
+    b.append(el('span', 'label', label(t)), el('span', 'n', t.total > t.count ? `${t.count}/${t.total}` : String(t.count)));
     b.addEventListener('click', () => setTab(t.key));
     return b;
   });
@@ -168,8 +168,19 @@ function renderOpen(list, day) {
   const opened = new Set(list.open.map((i) => i.name));
   for (const n of [...selected]) if (!opened.has(n)) selected.delete(n);
   if (groups.length === 0) {
-    const empty = !state.synced ? TEXT.noList : hidden > 0 || tab !== 'all' ? TEXT.nothingHere : TEXT.nothing;
-    open.append(el('p', 'empty', empty));
+    if (state.synced && hidden > 0) {
+      // Items exist, the day filter only keeps them out: say so, loudly.
+      const day = filter.mode === 'date' ? `${TEXT.until} ${showDate(filter.date)}` : TEXT[filter.mode].toLowerCase();
+      const box = el('div', 'empty hidden-items');
+      box.append(el('p', '', `${TEXT.nothingFor(day)} ${TEXT.laterShort(hidden)}`));
+      const all = el('button', 'primary', TEXT.showAll);
+      all.type = 'button';
+      all.addEventListener('click', () => setFilter({ mode: 'all', date: '' }));
+      box.append(all);
+      open.append(box);
+    } else {
+      open.append(el('p', 'empty', !state.synced ? TEXT.noList : tab !== 'all' ? TEXT.nothingHere : TEXT.nothing));
+    }
   }
   for (const g of groups) {
     const section = el('section', 'group');
@@ -180,7 +191,7 @@ function renderOpen(list, day) {
     section.append(ul);
     open.append(section);
   }
-  if (hidden > 0) {
+  if (hidden > 0 && groups.length > 0) {
     const p = el('p', 'later', `${TEXT.later(hidden)} `);
     const b = el('button', '', TEXT.showAll);
     b.type = 'button';
@@ -466,7 +477,7 @@ async function checkOwner() {
   if (!res.ok) throw new Error(`status ${res.status}`);
   const me = await res.json();
   needsLogin = false;
-  useLanguage(me.language || '');
+  useLanguage(languageOf(me));
   const r = reconcile(state, ownerKey(me));
   state = r.state;
   if (r.wiped) forget();
@@ -482,6 +493,8 @@ function useLanguage(lang) {
   try {
     if (lang) localStorage.setItem(LANG_STORE, lang); else localStorage.removeItem(LANG_STORE);
   } catch { /* fine */ }
+  // No reload if the phone will not keep the choice: it would loop.
+  if (lang && stored(LANG_STORE) !== lang) return;
   if (pickLanguage(lang, navigator.language) !== LANG) {
     // The category names on the phone are in the old language.
     state.categories = [];
@@ -660,6 +673,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine && !needsLogin) sync(); }, POLL_MS);
 
 if ('serviceWorker' in navigator) {
+  // The shell on screen may be the one the phone had cached: when a newer
+  // service worker takes over, load the new files once.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) location.reload(); });
   navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it, only not offline from cold */ });
 }
 

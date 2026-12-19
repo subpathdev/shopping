@@ -200,15 +200,19 @@ const tabOf = (item) => (item.categoryId === null ? 'none' : String(item.categor
 // tabs are one per category in the order of the category IDs (those the phone
 // knows and those only items use), with 'all' first and 'none' last, each with
 // how many open items it holds. items are the open items after the day filter.
-export function tabs(categories, items) {
+// count is what the day filter lets through, total is all open items of the
+// tab, so a tab that looks empty today still says what waits for later.
+export function tabs(categories, items, allItems = items) {
   const count = (k) => (k === 'all' ? items.length : items.filter((i) => tabOf(i) === k).length);
+  const total = (k) => (k === 'all' ? allItems.length : allItems.filter((i) => tabOf(i) === k).length);
   const byId = new Map(categories.map((c) => [String(c.id), c.name]));
   for (const i of items) if (i.categoryId !== null && !byId.has(String(i.categoryId))) byId.set(String(i.categoryId), i.category);
+  for (const i of allItems) if (i.categoryId !== null && !byId.has(String(i.categoryId))) byId.set(String(i.categoryId), i.category);
   const ids = [...byId.keys()].sort((a, b) => Number(a) - Number(b));
   return [
-    { key: 'all', count: count('all') },
-    ...ids.map((k) => ({ key: k, name: byId.get(k), count: count(k) })),
-    { key: 'none', count: count('none') },
+    { key: 'all', count: count('all'), total: total('all') },
+    ...ids.map((k) => ({ key: k, name: byId.get(k), count: count(k), total: total(k) })),
+    { key: 'none', count: count('none'), total: total('none') },
   ];
 }
 
@@ -361,4 +365,11 @@ export function reconcile(state, key) {
 export function showable(state, needsLogin) {
   if (needsLogin) return false;
   return !state.synced || (state.owner !== undefined && state.owner !== '');
+}
+
+// languageOf is the language the server says the account uses: the member's
+// own, else the household's. Empty only for an account with no household yet.
+// Once it is not empty the phone's language plays no part.
+export function languageOf(me) {
+  return (me && (me.language || (me.household && me.household.default_language))) || '';
 }

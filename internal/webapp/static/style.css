@@ -52,6 +52,8 @@ li .del { flex: none; width: 3.6rem; border: 0; background: none; color: var(--m
 .later { margin: 0.8rem 1rem 0; color: var(--muted); font-size: 0.9rem; text-align: center; }
 .later button { border: 0; background: none; color: var(--accent); text-decoration: underline; padding: 0.5rem; min-height: 2.75rem; }
 .empty { padding: 2.5rem 1rem; text-align: center; color: var(--muted); }
+.hidden-items p { margin: 0 0 1rem; font-size: 1.05rem; color: var(--fg); }
+.hidden-items .primary { min-height: 3.2rem; padding: 0 2rem; border: 0; border-radius: 0.8rem; background: var(--accent); color: var(--accent-fg); font-weight: 700; }
 
 #bought-section { margin-top: 1.2rem; padding-bottom: 1rem; }
 #bought-summary { padding: 0.9rem 1rem; min-height: 3rem; color: var(--muted); cursor: pointer; }
@@ -100,7 +102,7 @@ li.dragging { background: color-mix(in srgb, var(--accent) 22%, var(--card)); bo
 /* Sheets: the add sheet and the pickers rise from the bottom */
 dialog { background: var(--card); color: var(--fg); }
 dialog::backdrop { background: rgb(0 0 0 / 0.55); }
-dialog.sheet { width: 100%; max-width: 40rem; margin: auto auto 0; padding: 0.8rem 1rem calc(1rem + env(safe-area-inset-bottom)); border: 1px solid var(--line); border-bottom: 0; border-radius: 1.2rem 1.2rem 0 0; }
+dialog.sheet { width: 100%; max-width: 40rem; margin: auto auto 0; padding: 0; overflow: hidden; max-height: var(--sheet-max, 100dvh); border: 1px solid var(--line); border-bottom: 0; border-radius: 1.2rem 1.2rem 0 0; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; }
 .sheet h2 { margin: 0.2rem 0 0.6rem; font-size: 1.1rem; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .sheet textarea, .sheet input:not([type="checkbox"]), .sheet select { width: 100%; min-width: 0; min-height: 3.2rem; padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 0.8rem; background: var(--bg); }
@@ -133,3 +135,13 @@ dialog.sheet { width: 100%; max-width: 40rem; margin: auto auto 0; padding: 0.8r
 #signin { min-height: 3.2rem; padding: 0 2rem; border: 0; border-radius: 0.8rem; background: var(--accent); color: var(--accent-fg); font-weight: 700; }
 body.signed-out #signed-out { display: block; }
 body.signed-out #days, body.signed-out #day-picker, body.signed-out #tabs, body.signed-out #toolbar, body.signed-out #open, body.signed-out #bought-section, body.signed-out #selbar, body.signed-out #add-open, body.signed-out #status, body.signed-out #account-open, body.signed-out #toast { display: none; }
+
+/* The sheet is as tall as the room above the on-screen keyboard: its head and
+   its foot (Add) stay, the middle scrolls. */
+dialog.sheet[open] { display: flex; flex-direction: column; }
+dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.sheet .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem 0.5rem; }
+.sheet .sheet-head { padding: 0.8rem 1rem 0; }
+.sheet .sheet-foot { padding: 0.4rem 1rem calc(0.8rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--card); }
+.sheet .sheet-foot .status { margin: 0 0 0.3rem; }
+dialog.sheet#pick-sheet { padding: 0.8rem 1rem calc(1rem + env(safe-area-inset-bottom)); overflow-y: auto; }
