@@ -31,6 +31,10 @@ const (
 	// SessionLifetime is how long a login lasts.
 	SessionLifetime = 30 * 24 * time.Hour
 	cookieName      = "shopping_session"
+	// signedOutCookie is set by an explicit sign-out and read by the next login,
+	// which then asks the identity provider to authenticate again.
+	signedOutCookie = "shopping_signed_out"
+	signedOutTTL    = 30 * 24 * time.Hour
 )
 
 func hashToken(t string) string {

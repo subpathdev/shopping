@@ -440,3 +440,62 @@ func TestTwoWritersReplayQueues(t *testing.T) {
 		t.Errorf("bread is back: %s", beforeJan)
 	}
 }
+
+// loginRedirect asks /auth/login without following the redirect and returns
+// the address it sends the browser to.
+func (b *browser) loginRedirect() *url.URL {
+	b.l.t.Helper()
+	c := &http.Client{Jar: b.c.Jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Get(b.l.web.URL + "/auth/login?return_to=%2F")
+	if err != nil {
+		b.l.t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	loc, err := res.Location()
+	if err != nil {
+		b.l.t.Fatalf("no redirect: %d %v", res.StatusCode, err)
+	}
+	return loc
+}
+
+func TestSignOutEndsTheSessionAndTheNextLoginAsksAgain(t *testing.T) {
+	l := newLab(t, nil)
+	jan := l.browser("jan")
+
+	// A first visit uses single sign-on: no prompt.
+	if q := jan.loginRedirect().Query(); q.Get("prompt") != "" || q.Get("max_age") != "" {
+		t.Errorf("first login: %v", q)
+	}
+	if code, _ := jan.signIn("/"); code != 200 {
+		t.Fatalf("sign in: %d", code)
+	}
+	if code, _ := jan.do("GET", "/api/v1/me", "", nil); code != 200 {
+		t.Fatalf("me: %d", code)
+	}
+
+	// The web app signs out with a POST that has no body and no content type;
+	// that must work (it once got 415 and left the session alive).
+	if code, _ := jan.do("POST", "/auth/logout", "", map[string]string{"Content-Type": ""}); code != 204 {
+		t.Fatalf("logout without a body: %d", code)
+	}
+	if code, _ := jan.do("GET", "/api/v1/me", "", nil); code != 401 {
+		t.Errorf("after logout: %d", code)
+	}
+	// ...but never across sites.
+	if code, _ := jan.do("POST", "/auth/logout", "", map[string]string{"Origin": "https://evil.example", "Content-Type": ""}); code != 403 {
+		t.Errorf("cross-site logout: %d", code)
+	}
+
+	// The next login must ask for the passkey or password again.
+	q := jan.loginRedirect().Query()
+	if q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+		t.Errorf("login after sign-out: %v", q)
+	}
+	// Once signed in again, single sign-on is back to normal.
+	if code, _ := jan.signIn("/"); code != 200 {
+		t.Fatalf("sign in again: %d", code)
+	}
+	if q := jan.loginRedirect().Query(); q.Get("prompt") != "" || q.Get("max_age") != "" {
+		t.Errorf("login after signing in again: %v", q)
+	}
+}

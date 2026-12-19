@@ -36,6 +36,17 @@ async function call(method, path, body) {
   return { status: res.status, ok: res.ok, data };
 }
 
+// signOut ends the session on the server. Only a confirmed sign-out counts: if
+// the server did not say so, the person must not be told they are signed out.
+export async function signOut(doCall = call) {
+  try {
+    const r = await doCall('POST', '/auth/logout', {});
+    return r.status === 204;
+  } catch {
+    return false;
+  }
+}
+
 // redeem joins the household of an invite link; the result says what to tell the person.
 export async function redeem(code, lang) {
   const t = TEXT[lang];
@@ -57,7 +68,7 @@ export function accountScreen(lang, { onLanguage, onGone, onCategories }) {
     const me = await call('GET', '/api/v1/me');
     if (me.status === 401) { dlg.append(e('p', t.signInFirst), button(t.signIn, () => { location.href = loginURL(location.pathname); })); return; }
     const who = e('h2', me.data.name);
-    dlg.append(who, button(t.signOut, async () => { await call('POST', '/auth/logout'); onGone('signout'); dlg.close(); }));
+    dlg.append(who, button(t.signOut, async () => { if (await signOut()) { onGone('signout'); dlg.close(); } else alert(t.failed); }));
     if (!me.data.member) { dlg.append(e('p', t.noHousehold)); dlg.append(button(t.close, () => dlg.close())); return; }
     const owner = me.data.role === 'owner';
 

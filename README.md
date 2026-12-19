@@ -46,6 +46,12 @@ names per language) and ADR-0028 (HTTP API and offline-first PWA).
 - **Unknown category:** `add_items` still adds the item, without a category,
   and reports `unknown_category` with the known ones; `update_items` changes
   nothing for that item. Only `save_category` creates a category.
+- **Sign out** ends the session on the server and only then shows the signed-out
+  screen (if the server does not confirm, the app says it failed). It also sets a
+  cookie, so the next login sends `prompt=login&max_age=0` and the identity provider
+  asks for the passkey or password again (a shared phone); a first visit or an
+  expired session still uses single sign-on. The cookie is cleared by the next
+  successful login.
 - **Language:** answers use the `language` of the call, else the default
   (`DEFAULT_LANGUAGE`, `de`); a category without a name in it falls back to the
   default, then to any name.
