@@ -1,0 +1,36 @@
+// The texts of the list screen, German and English. A test keeps both languages
+// in step (texts.test.js).
+export const TEXT = {
+  de: {
+    title: 'Einkauf', all: 'Alle', none: 'Ohne', today: 'Heute', tomorrow: 'Morgen', date: 'Datum', until: 'bis',
+    nothing: 'Nichts zu kaufen.', nothingHere: 'Hier ist nichts zu kaufen.', noList: 'Noch keine Liste. Einmal mit Netz öffnen.',
+    later: (n) => `${n} weitere für später`, showAll: 'Alle zeigen', bought: (n) => `Gekauft (${n})`, clear: 'Erledigte entfernen',
+    noCategory: 'Keine Kategorie', toSync: (n) => `${n} offen`, notSynced: 'Nicht synchron', synced: 'Synchron', syncNow: 'Jetzt synchronisieren',
+    boughtOne: (n) => `${n} gekauft`, removedOne: (n) => `${n} entfernt`, undo: 'Rückgängig',
+    dropped: (e) => `Änderung vom Server abgelehnt: ${e}`, refused: (n) => (n > 1 ? `${n} Änderungen abgelehnt.` : 'Eine Änderung abgelehnt.'),
+    unknownCat: (c) => `Unbekannte Kategorie: ${c}. Der Artikel hat keine.`, back: (n) => `Zurück auf die Liste: ${n}`, remove: (n) => `Entfernen: ${n}`, tick: (n) => `Gekauft: ${n}`,
+    signIn: 'Anmelden', noHousehold: 'Du bist in keinem Haushalt. Öffne einen Einladungslink.', account: 'Konto',
+    signInTitle: 'Bitte anmelden', signInText: 'Melde dich an, um die Liste zu sehen.',
+    privateMark: 'Nur für dich sichtbar',
+    addItem: 'Artikel hinzufügen', select: 'Auswählen', sort: 'Sortieren', selected: (n) => `${n} ausgewählt`, selectAll: 'Alle', cancel: 'Abbrechen',
+    setDate: 'Datum', setCategory: 'Kategorie', setBought: 'Gekauft', setDelete: 'Löschen', open: (n) => `${n} offen`, openLater: (n, m) => `${n} offen · ${m} später`,
+    changed: (n) => (n === 1 ? '1 Artikel geändert' : `${n} Artikel geändert`), boughtMany: (n) => `${n} gekauft`, removedMany: (n) => `${n} entfernt`,
+    handle: (n) => `Verschieben: ${n}`, up: (n) => `Nach oben: ${n}`, down: (n) => `Nach unten: ${n}`, az: 'A–Z',
+  },
+  en: {
+    title: 'Shopping', all: 'All', none: 'None', today: 'Today', tomorrow: 'Tomorrow', date: 'Date', until: 'until',
+    nothing: 'Nothing to buy.', nothingHere: 'Nothing to buy here.', noList: 'No list yet. Open once with signal.',
+    later: (n) => `${n} more for later`, showAll: 'Show all', bought: (n) => `Bought (${n})`, clear: 'Clear bought',
+    noCategory: 'No category', toSync: (n) => `${n} to sync`, notSynced: 'Not synced', synced: 'Synced', syncNow: 'Tap to sync now',
+    boughtOne: (n) => `${n} bought`, removedOne: (n) => `${n} removed`, undo: 'Undo',
+    dropped: (e) => `Dropped a change the server refused: ${e}`, refused: (n) => `${n} change${n > 1 ? 's were' : ' was'} refused by the server.`,
+    unknownCat: (c) => `Unknown category: ${c}. The item has none.`, back: (n) => `Put back on the list: ${n}`, remove: (n) => `Remove ${n}`, tick: (n) => `Bought: ${n}`,
+    signIn: 'Sign in', noHousehold: 'You are in no household. Open an invite link.', account: 'Account',
+    signInTitle: 'Please sign in', signInText: 'Sign in to see the list.',
+    privateMark: 'Only you can see this',
+    addItem: 'Add items', select: 'Select', sort: 'Sort', selected: (n) => `${n} selected`, selectAll: 'All', cancel: 'Cancel',
+    setDate: 'Date', setCategory: 'Category', setBought: 'Bought', setDelete: 'Delete', open: (n) => `${n} open`, openLater: (n, m) => `${n} open · ${m} later`,
+    changed: (n) => (n === 1 ? '1 item changed' : `${n} items changed`), boughtMany: (n) => `${n} bought`, removedMany: (n) => `${n} removed`,
+    handle: (n) => `Move: ${n}`, up: (n) => `Move up: ${n}`, down: (n) => `Move down: ${n}`, az: 'A–Z',
+  },
+};

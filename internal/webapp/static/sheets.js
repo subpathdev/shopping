@@ -8,7 +8,7 @@ const LAST_CATEGORY = 'shopping.lastCategory';
 const LAST_DATE = 'shopping.lastDate';
 const MAX_ITEMS = 50; // per add operation, as on the server
 
-const TEXT = {
+export const TEXT = {
   de: {
     title: 'Artikel hinzufügen', done: 'Fertig', name: 'Artikel', namePlaceholder: 'Artikel (mehrere: Zeilen oder Kommas)', qty: 'Menge',
     category: 'Kategorie', noCategory: 'Keine Kategorie', today: 'Heute', tomorrow: 'Morgen', pick: 'Datum', none: 'Egal', private: 'Nur für mich',
@@ -240,7 +240,7 @@ export function addSheet(lang, { ctx, onAdd }) {
   };
 }
 
-const PICK_TEXT = {
+export const PICK_TEXT = {
   de: { date: 'Datum setzen', category: 'Kategorie setzen', today: 'Heute', tomorrow: 'Morgen', pick: 'Datum wählen', none: 'Kein Datum', noCategory: 'Keine Kategorie', cancel: 'Abbrechen' },
   en: { date: 'Set date', category: 'Set category', today: 'Today', tomorrow: 'Tomorrow', pick: 'Pick a date', none: 'No date', noCategory: 'No category', cancel: 'Cancel' },
 };

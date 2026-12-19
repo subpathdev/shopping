@@ -3,7 +3,7 @@
 // API; the rules are the server's.
 const J = { 'Content-Type': 'application/json' };
 
-const TEXT = {
+export const TEXT = {
   de: {
     title: 'Kategorien', language: 'Sprache', add: 'Kategorie anlegen', addName: 'Name hinzufügen', rename: 'Umbenennen', remove: 'Name entfernen',
     del: 'Löschen', merge: 'Zusammenführen', close: 'Schließen', noName: 'kein Name in dieser Sprache', askNew: 'Neuer Name:', askName: 'Name:', askRename: (n) => `${n} umbenennen in:`,

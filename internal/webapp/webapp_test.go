@@ -96,3 +96,27 @@ func TestNoInlineCode(t *testing.T) {
 		}
 	}
 }
+
+// The service worker must never keep API answers (the list is not for a
+// cache that outlives a sign-out), and the page itself holds no data.
+func TestNoApiDataInTheCaches(t *testing.T) {
+	src, err := os.ReadFile("static/sw.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`url\.pathname\.startsWith\('/api/'\)`).Match(src) {
+		t.Error("sw.js does not leave /api/ alone")
+	}
+	for _, p := range regexp.MustCompile(`'(/[^']*)'`).FindAllStringSubmatch(regexp.MustCompile(`(?s)const SHELL = \[(.*?)\];`).FindStringSubmatch(string(src))[1], -1) {
+		if strings.HasPrefix(p[1], "/api/") || strings.HasPrefix(p[1], "/auth/") {
+			t.Errorf("the shell caches %s", p[1])
+		}
+	}
+	html, err := os.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`(?i)<li[ >]|data-name|__INITIAL|application/json`).Match(html) {
+		t.Error("the HTML shell holds data")
+	}
+}

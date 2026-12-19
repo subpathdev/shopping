@@ -3,7 +3,7 @@
 // stays in app.js.
 const J = { 'Content-Type': 'application/json' };
 
-const TEXT = {
+export const TEXT = {
   de: {
     categories: 'Kategorien verwalten', account: 'Konto', signIn: 'Anmelden', signOut: 'Abmelden', signInFirst: 'Bitte anmelden.', noHousehold: 'Du bist noch in keinem Haushalt. Öffne einen Einladungslink.',
     members: 'Mitglieder', you: 'du', owner: 'Besitzer', remove: 'Entfernen', confirmRemove: (n) => `${n} entfernen? Die privaten Artikel dieser Person werden gelöscht.`,
@@ -57,7 +57,7 @@ export function accountScreen(lang, { onLanguage, onGone, onCategories }) {
     const me = await call('GET', '/api/v1/me');
     if (me.status === 401) { dlg.append(e('p', t.signInFirst), button(t.signIn, () => { location.href = loginURL(location.pathname); })); return; }
     const who = e('h2', me.data.name);
-    dlg.append(who, button(t.signOut, async () => { await call('POST', '/auth/logout'); onGone(); dlg.close(); }));
+    dlg.append(who, button(t.signOut, async () => { await call('POST', '/auth/logout'); onGone('signout'); dlg.close(); }));
     if (!me.data.member) { dlg.append(e('p', t.noHousehold)); dlg.append(button(t.close, () => dlg.close())); return; }
     const owner = me.data.role === 'owner';
 
@@ -109,7 +109,7 @@ export function accountScreen(lang, { onLanguage, onGone, onCategories }) {
       dlg.append(button(t.deleteHousehold, async () => {
         if (!confirm(t.confirmDelete)) return;
         const r = await call('DELETE', '/api/v1/household');
-        if (r.ok) { onGone(); dlg.close(); } else alert(t.failed);
+        if (r.ok) { onGone('deleted'); dlg.close(); } else alert(t.failed);
       }));
     }
     dlg.append(button(t.close, () => dlg.close()));

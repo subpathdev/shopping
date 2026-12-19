@@ -319,3 +319,46 @@ export function sortedNames(names, lang) {
 export function sameOrder(a, b) {
   return a.length === b.length && a.every((n, i) => n === b[i]);
 }
+
+// pickLanguage chooses the language of the screen: the member's saved one
+// first, then the phone's, then German. Only de and en exist.
+export function pickLanguage(saved, browser) {
+  if (saved === 'de' || saved === 'en') return saved;
+  return String(browser || 'de').toLowerCase().startsWith('en') ? 'en' : 'de';
+}
+
+// ownerKey names the account a local copy belongs to: the subject and the
+// household of /api/v1/me (0 for an account that is in none).
+export function ownerKey(me) {
+  return `${me.subject}|${me.household ? me.household.id : 0}`;
+}
+
+// What the phone keeps is { server, categories, queue, synced, owner }.
+// signedOut is the state after the server said 401, or after signing out: the
+// list and the categories are gone, so there is nothing to show to anyone. The
+// queue stays (it is never displayed while signed out) and so does owner, to
+// tell the same account from another one at the next sign-in.
+export function signedOut(state) {
+  return { ...state, server: emptyList(), categories: [], synced: false };
+}
+
+// reconcile checks a local copy against the account that is signed in now. A
+// copy of another account, or of one nobody knows (made before accounts were
+// recorded), is dropped; the queue of another account is dropped too, while a
+// queue without a known owner is kept, as it was made by the one person who
+// used this browser before.
+export function reconcile(state, key) {
+  if (state.owner === key) return { state, wiped: false };
+  const sameUnknown = state.owner === '' || state.owner === undefined;
+  return {
+    state: { ...signedOut(state), queue: sameUnknown ? state.queue : [], owner: key },
+    wiped: true,
+  };
+}
+
+// showable says whether the list may be drawn: never while signed out, and not
+// from a copy whose account is not known yet.
+export function showable(state, needsLogin) {
+  if (needsLogin) return false;
+  return !state.synced || (state.owner !== undefined && state.owner !== '');
+}
