@@ -47,6 +47,10 @@ type ItemRecord struct {
 	BoughtBy MemberID
 	// Private items are visible and changeable only by AddedBy.
 	Private bool
+	// Position orders the open items of a household by hand: lower comes
+	// first. Zero means "not stored yet" and sorts last. It is a number with
+	// no rule of its own, so it stays a plain int64.
+	Position int64
 }
 
 // Item is one thing to buy. It is immutable; the use cases work out new items.
@@ -71,6 +75,9 @@ type Item interface {
 	BoughtBy() MemberID
 	// Private says that only AddedBy sees the item.
 	Private() bool
+	// Position is the place in the household's manual order, zero if not
+	// stored yet. Only the order of positions means something, never a value.
+	Position() int64
 }
 
 type item struct{ rec ItemRecord }
@@ -104,6 +111,7 @@ func (i item) ArchivedAt() time.Time { return i.rec.ArchivedAt }
 func (i item) AddedBy() MemberID     { return i.rec.AddedBy }
 func (i item) BoughtBy() MemberID    { return i.rec.BoughtBy }
 func (i item) Private() bool         { return i.rec.Private }
+func (i item) Position() int64       { return i.rec.Position }
 
 // asItem returns i as the implementation the rules work on.
 func asItem(i Item) item {
@@ -113,7 +121,7 @@ func asItem(i Item) item {
 	return item{rec: ItemRecord{
 		ID: i.ID(), Name: i.Name(), Quantity: i.Quantity(), Category: i.Category(), BuyOn: i.BuyOn(),
 		Status: i.Status(), AddedAt: i.AddedAt(), BoughtAt: i.BoughtAt(), ArchivedAt: i.ArchivedAt(),
-		AddedBy: i.AddedBy(), BoughtBy: i.BoughtBy(), Private: i.Private(),
+		AddedBy: i.AddedBy(), BoughtBy: i.BoughtBy(), Private: i.Private(), Position: i.Position(),
 	}}
 }
 

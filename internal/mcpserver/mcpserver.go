@@ -61,7 +61,7 @@ func (s *Server) MCP() *mcp.Server {
 			"An item that is already open is never added twice: it is reported as already_listed, and a quantity, category or date passed for it replaces the old one (updated). " +
 			"Quantities are free text and never added up. The list is not the task list: use this, not add_task, for things to buy."}, s.addItems)
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_items", Annotations: reads.annotations(),
-		Description: "List the shopping list: the open items grouped by category (name in language, plus the ID), then by buy-on date with the undated last; items without a category come last; overdue dates are marked. " +
+		Description: "List the shopping list: the open items grouped by category (name in language, plus the ID), in the household's own order inside a category (new items last, the date does not sort); items without a category come last; overdue dates are marked. " +
 			"on_or_before limits it to items due up to that day plus the undated ones; category limits it to one category. include_bought adds the bought items. Read-only."}, s.listItems)
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_categories", Annotations: reads.annotations(),
 		Description: "List the known shop categories with ID, display name and aliases in language, so you can say what exists. Read-only."}, s.listCategories)

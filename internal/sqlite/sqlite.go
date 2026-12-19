@@ -196,6 +196,7 @@ type itemRow struct {
 	addedBy    sql.NullInt64
 	boughtBy   sql.NullInt64
 	private    bool
+	position   int64
 }
 
 const timeLayout = "2006-01-02T15:04:05Z"
@@ -213,6 +214,7 @@ func toRow(it shopping.Item) itemRow {
 		addedAt: it.AddedAt().UTC().Format(timeLayout), boughtAt: nullTime(it.BoughtAt()), archivedAt: nullTime(it.ArchivedAt()),
 	}
 	r.private = it.Private()
+	r.position = it.Position()
 	if !it.AddedBy().IsZero() {
 		r.addedBy = sql.NullInt64{Int64: it.AddedBy().Int64(), Valid: true}
 	}
@@ -254,6 +256,7 @@ func fromRow(r itemRow) (shopping.Item, error) {
 		return nil, err
 	}
 	rec.Private = r.private
+	rec.Position = r.position
 	if r.addedBy.Valid {
 		if rec.AddedBy, err = shopping.ParseMemberID(r.addedBy.Int64); err != nil {
 			return nil, err
@@ -300,7 +303,7 @@ func load(ctx context.Context, q querier, sc scope) (shopping.Shop, error) {
 		return nil, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT id, name, quantity, category_id, buy_on, status, added_at, bought_at, archived_at,
-			added_by, bought_by, private
+			added_by, bought_by, private, position
 		FROM items
 		WHERE household_id = ? AND status <> 'archived' AND (private = 0 OR added_by = ?) ORDER BY id`, sc.household, sc.member)
 	if err != nil {
@@ -311,7 +314,7 @@ func load(ctx context.Context, q querier, sc scope) (shopping.Shop, error) {
 	for rows.Next() {
 		var r itemRow
 		if err := rows.Scan(&r.id, &r.name, &r.quantity, &r.categoryID, &r.buyOn, &r.status, &r.addedAt, &r.boughtAt, &r.archivedAt,
-			&r.addedBy, &r.boughtBy, &r.private); err != nil {
+			&r.addedBy, &r.boughtBy, &r.private, &r.position); err != nil {
 			return nil, err
 		}
 		it, err := fromRow(r)
@@ -502,16 +505,17 @@ func saveItems(ctx context.Context, tx execer, sc scope, cur, next shopping.Shop
 	}
 	for _, r := range changed {
 		if _, err := tx.ExecContext(ctx, `UPDATE items SET name = ?, quantity = ?, category_id = ?, buy_on = ?, status = ?,
-			bought_at = ?, archived_at = ?, bought_by = ?, private = ? WHERE id = ? AND household_id = ?`,
-			r.name, r.quantity, r.categoryID, r.buyOn, r.status, r.boughtAt, r.archivedAt, r.boughtBy, r.private, r.id, sc.household); err != nil {
+			bought_at = ?, archived_at = ?, bought_by = ?, private = ?, position = ? WHERE id = ? AND household_id = ?`,
+			r.name, r.quantity, r.categoryID, r.buyOn, r.status, r.boughtAt, r.archivedAt, r.boughtBy, r.private, r.position, r.id, sc.household); err != nil {
 			return err
 		}
 	}
 	for _, r := range added {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO items (household_id, name, quantity, category_id, buy_on, status, added_at, bought_at,
-				archived_at, added_by, bought_by, private)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			sc.household, r.name, r.quantity, r.categoryID, r.buyOn, r.status, r.addedAt, r.boughtAt, r.archivedAt, r.addedBy, r.boughtBy, r.private); err != nil {
+				archived_at, added_by, bought_by, private, position)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+				(SELECT COALESCE(MAX(position), 0) + 1 FROM items WHERE household_id = ?))`,
+			sc.household, r.name, r.quantity, r.categoryID, r.buyOn, r.status, r.addedAt, r.boughtAt, r.archivedAt, r.addedBy, r.boughtBy, r.private, sc.household); err != nil {
 			return err
 		}
 	}

@@ -64,7 +64,7 @@ type listItemsArgs struct {
 type groupOut struct {
 	Category   string    `json:"category" jsonschema:"Display name, or no category yet."`
 	CategoryID int64     `json:"category_id,omitempty" jsonschema:"Absent for the items without a category."`
-	Items      []itemOut `json:"items" jsonschema:"By buy-on date, the undated last."`
+	Items      []itemOut `json:"items" jsonschema:"In the household's own order, new items last."`
 }
 
 type listItemsResult struct {

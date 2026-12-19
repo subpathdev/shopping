@@ -19,19 +19,19 @@ import (
 
 // Defines values for AddedItemOutcome.
 const (
-	Added         AddedItemOutcome = "added"
-	AlreadyListed AddedItemOutcome = "already_listed"
-	Updated       AddedItemOutcome = "updated"
+	AddedItemOutcomeAdded         AddedItemOutcome = "added"
+	AddedItemOutcomeAlreadyListed AddedItemOutcome = "already_listed"
+	AddedItemOutcomeUpdated       AddedItemOutcome = "updated"
 )
 
 // Valid indicates whether the value is a known member of the AddedItemOutcome enum.
 func (e AddedItemOutcome) Valid() bool {
 	switch e {
-	case Added:
+	case AddedItemOutcomeAdded:
 		return true
-	case AlreadyListed:
+	case AddedItemOutcomeAlreadyListed:
 		return true
-	case Updated:
+	case AddedItemOutcomeUpdated:
 		return true
 	default:
 		return false
@@ -139,11 +139,18 @@ func (e InviteRequestKind) Valid() bool {
 
 // Defines values for MatchedNameOutcome.
 const (
-	MatchedNameOutcomeAlreadyBought MatchedNameOutcome = "already_bought"
-	MatchedNameOutcomeAmbiguous     MatchedNameOutcome = "ambiguous"
-	MatchedNameOutcomeChecked       MatchedNameOutcome = "checked"
-	MatchedNameOutcomeNotFound      MatchedNameOutcome = "not_found"
-	MatchedNameOutcomeRemoved       MatchedNameOutcome = "removed"
+	MatchedNameOutcomeAlreadyBought   MatchedNameOutcome = "already_bought"
+	MatchedNameOutcomeAlreadyOpen     MatchedNameOutcome = "already_open"
+	MatchedNameOutcomeAmbiguous       MatchedNameOutcome = "ambiguous"
+	MatchedNameOutcomeChecked         MatchedNameOutcome = "checked"
+	MatchedNameOutcomeNotFound        MatchedNameOutcome = "not_found"
+	MatchedNameOutcomeNotYours        MatchedNameOutcome = "not_yours"
+	MatchedNameOutcomeOrdered         MatchedNameOutcome = "ordered"
+	MatchedNameOutcomeRemoved         MatchedNameOutcome = "removed"
+	MatchedNameOutcomeReopened        MatchedNameOutcome = "reopened"
+	MatchedNameOutcomeUnchanged       MatchedNameOutcome = "unchanged"
+	MatchedNameOutcomeUnknownCategory MatchedNameOutcome = "unknown_category"
+	MatchedNameOutcomeUpdated         MatchedNameOutcome = "updated"
 )
 
 // Valid indicates whether the value is a known member of the MatchedNameOutcome enum.
@@ -151,13 +158,27 @@ func (e MatchedNameOutcome) Valid() bool {
 	switch e {
 	case MatchedNameOutcomeAlreadyBought:
 		return true
+	case MatchedNameOutcomeAlreadyOpen:
+		return true
 	case MatchedNameOutcomeAmbiguous:
 		return true
 	case MatchedNameOutcomeChecked:
 		return true
 	case MatchedNameOutcomeNotFound:
 		return true
+	case MatchedNameOutcomeNotYours:
+		return true
+	case MatchedNameOutcomeOrdered:
+		return true
 	case MatchedNameOutcomeRemoved:
+		return true
+	case MatchedNameOutcomeReopened:
+		return true
+	case MatchedNameOutcomeUnchanged:
+		return true
+	case MatchedNameOutcomeUnknownCategory:
+		return true
+	case MatchedNameOutcomeUpdated:
 		return true
 	default:
 		return false
@@ -226,8 +247,10 @@ const (
 	Add     OperationType = "add"
 	Check   OperationType = "check"
 	Clear   OperationType = "clear"
+	Order   OperationType = "order"
 	Remove  OperationType = "remove"
 	Uncheck OperationType = "uncheck"
+	Update  OperationType = "update"
 )
 
 // Valid indicates whether the value is a known member of the OperationType enum.
@@ -239,9 +262,13 @@ func (e OperationType) Valid() bool {
 		return true
 	case Clear:
 		return true
+	case Order:
+		return true
 	case Remove:
 		return true
 	case Uncheck:
+		return true
+	case Update:
 		return true
 	default:
 		return false
@@ -354,7 +381,7 @@ type Group struct {
 	// CategoryId Absent for the items without a category.
 	CategoryId *int64 `json:"category_id,omitempty"`
 
-	// Items By buy-on date, the undated last.
+	// Items In the household's manual order (new items last); the date does not sort.
 	Items []ListedItem `json:"items"`
 }
 
@@ -404,6 +431,16 @@ type Item struct {
 	Private *bool `json:"private,omitempty"`
 
 	// Quantity Free text such as 2 or 1 kg.
+	Quantity *string `json:"quantity,omitempty"`
+}
+
+// ItemChanges For update: the fields to set on every open item the names mean. A field that is absent stays; an empty one clears it (no date, no category, no quantity). At least one must be present.
+type ItemChanges struct {
+	// BuyOn YYYY-MM-DD; empty for whenever.
+	BuyOn *string `json:"buy_on,omitempty"`
+
+	// Category A name
+	Category *string `json:"category,omitempty"`
 	Quantity *string `json:"quantity,omitempty"`
 }
 
@@ -504,13 +541,16 @@ type Operation struct {
 	// Category For clear, only the bought items of this category; default all.
 	Category *string `json:"category,omitempty"`
 
+	// Changes For update: the fields to set on every open item the names mean. A field that is absent stays; an empty one clears it (no date, no category, no quantity). At least one must be present.
+	Changes *ItemChanges `json:"changes,omitempty"`
+
 	// Id Chosen by the client, 8 to 64 letters, digits, - or _.
 	Id string `json:"id"`
 
 	// Items For add, 1 to 50.
 	Items *[]Item `json:"items,omitempty"`
 
-	// Names For check, uncheck (a bought item goes back on the list) and remove, 1 to 50, as a person says them.
+	// Names For check, uncheck (a bought item goes back on the list), remove and update, 1 to 50, as a person says them. For order, 1 to 200 exact names of open items in the order they should have.
 	Names *[]string     `json:"names,omitempty"`
 	Type  OperationType `json:"type"`
 }

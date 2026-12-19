@@ -322,7 +322,8 @@ func TestList(t *testing.T) {
 		got = append(got, g.Name+": "+strings.Join(lines(g.Items), "; "))
 	}
 	eq(t, "default language", got, []string{
-		"Supermarkt: juice x2 @Supermarkt on 2026-12-19; noodles @Supermarkt on 2026-12-22; coffee @Supermarkt",
+		// The order of a group is the manual order: items go to the end as they come.
+		"Supermarkt: noodles @Supermarkt on 2026-12-22; juice x2 @Supermarkt on 2026-12-19; coffee @Supermarkt",
 		"Drogerie: soap @Drogerie on 2026-12-16 OVERDUE",
 		"Möbelhaus: lamp @Möbelhaus",
 		"ohne Kategorie: milk",
