@@ -3,7 +3,7 @@
 // replaced by a hash of the files when the service serves this file, so a new
 // version gets a new cache.
 const CACHE = 'shopping-__BUILD__';
-const SHELL = ['/', '/app.js', '/state.js', '/texts.js', '/account.js', '/categories.js', '/style.css', '/manifest.webmanifest',
+const SHELL = ['/', '/app.js', '/state.js', '/texts.js', '/account.js', '/categories.js', '/sheets.js', '/style.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (event) => {

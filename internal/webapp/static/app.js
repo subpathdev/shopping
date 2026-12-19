@@ -1,8 +1,9 @@
 import {
-  badOperation, categoriesFromWire, emptyList, fromWire, inTab, limit, MAX_OPS, neighbour, newOp, settle, shown, tabs, today,
-  TODAY, unknownCategories, validateDate, validateName, validateQuantity, view, ownerKey, pickLanguage, reconcile, showable, signedOut,
+  badOperation, categoriesFromWire, chunks, emptyList, fromWire, inTab, limit, MAX_OPS, moveName, neighbour, newOp, sameOrder, settle, shown,
+  sortedNames, tabs, today, TODAY, unknownCategories, view, ownerKey, pickLanguage, reconcile, showable, signedOut,
 } from './state.js';
 import { TEXT as ALL_TEXT } from './texts.js';
+import { addSheet, pickSheet } from './sheets.js';
 import { categoryScreen } from './categories.js';
 import { accountScreen, inviteCode, loginURL, redeem } from './account.js';
 
@@ -10,11 +11,12 @@ const STORE = 'shopping.v2';
 const TAB_STORE = 'shopping.tab';
 const POLL_MS = 30000;
 const RETRY_MS = [3000, 10000, 30000, 60000];
+// The server falls back to its own default (de) for a language it has no
+// category names in.
 const LANG_STORE = 'shopping.lang';
 const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 // The language is the member's own (kept here from /api/v1/me, so the start
-// without signal has it), else the phone's, else German; the server falls
-// back to its own default (de) for a language it has no category names in.
+// without signal has it), else the phone's, else German.
 const LANG = pickLanguage(stored(LANG_STORE), navigator.language);
 
 const TEXT = ALL_TEXT[LANG];
@@ -41,6 +43,13 @@ let categoriesAt = 0;
 let needsLogin = false;
 // Whether /api/v1/me has said whose copy this is, in this run of the page.
 let ownerChecked = false;
+// 'select' (pick several items) or 'sort' (the shop route by hand); '' is the plain list.
+let mode = '';
+const selected = new Set();
+let drag = null;
+let renderLater = false;
+let focusAfter = null;
+let pressed = false;
 
 function load() {
   try {
@@ -94,12 +103,15 @@ function setFilter(f) {
 }
 
 function render() {
-  const signedIn = showable(state, needsLogin);
+  // A row being dragged must not be replaced under the finger.
+  if (drag) { renderLater = true; return; }
   document.body.classList.toggle('signed-out', needsLogin);
-  if (!signedIn) {
-    // Nothing of the list may show: no items, counts, names or tabs.
+  if (!showable(state, needsLogin)) {
+    // Nothing of the list may show: no items, counts, names, tabs or bars.
     for (const id of ['open', 'tabs', 'bought']) $(id).replaceChildren();
     $('bought-section').hidden = true;
+    $('selbar').hidden = true;
+    document.body.classList.remove('selecting');
     renderStatus();
     return;
   }
@@ -113,9 +125,14 @@ function render() {
   renderDays();
   renderTabs(tabList, list);
   renderOpen(list, day);
+  renderToolbar(list, day);
   renderBought(list);
-  renderCategorySelect();
   renderStatus();
+  addDialog.refresh();
+  if (focusAfter) {
+    document.querySelector(focusAfter)?.focus();
+    focusAfter = null;
+  }
 }
 
 function renderDays() {
@@ -148,6 +165,8 @@ function renderOpen(list, day) {
   const open = $('open');
   open.replaceChildren();
   const { groups, hidden } = shown(list, filter, tab, day);
+  const opened = new Set(list.open.map((i) => i.name));
+  for (const n of [...selected]) if (!opened.has(n)) selected.delete(n);
   if (groups.length === 0) {
     const empty = !state.synced ? TEXT.noList : hidden > 0 || tab !== 'all' ? TEXT.nothingHere : TEXT.nothing;
     open.append(el('p', 'empty', empty));
@@ -157,7 +176,7 @@ function renderOpen(list, day) {
     // On a category tab the tab says it already.
     if (tab === 'all') section.append(el('h2', '', g.category));
     const ul = el('ul');
-    for (const it of g.items) ul.append(openRow(it));
+    g.items.forEach((it, i) => ul.append(mode === 'sort' ? sortRow(it, i, g.items) : mode === 'select' ? selectRow(it) : openRow(it)));
     section.append(ul);
     open.append(section);
   }
@@ -169,20 +188,46 @@ function renderOpen(list, day) {
     p.append(b);
     open.append(p);
   }
+  currentGroups = groups;
+  currentHidden = hidden;
+}
+let currentGroups = [];
+let currentHidden = 0;
+
+function meta(it) {
+  const m = el('span', 'meta');
+  if (it.private) m.append(Object.assign(el('span', 'lock', '🔒'), { title: TEXT.privateMark }));
+  if (it.quantity) m.append(el('span', 'qty', it.quantity));
+  if (it.buyOn) m.append(el('span', it.overdue ? 'date overdue' : 'date', showDate(it.buyOn)));
+  return m;
 }
 
 function openRow(it) {
   const li = el('li');
+  li.dataset.name = it.name;
   const tick = el('button', 'tick');
   tick.type = 'button';
   tick.setAttribute('aria-label', TEXT.tick(it.name));
   tick.append(el('span', 'box'), el('span', 'name', it.name));
-  const meta = el('span', 'meta');
-  if (it.private) meta.append(Object.assign(el('span', 'lock', '🔒'), { title: TEXT.privateMark }));
-  if (it.quantity) meta.append(el('span', 'qty', it.quantity));
-  if (it.buyOn) meta.append(el('span', it.overdue ? 'date overdue' : 'date', showDate(it.buyOn)));
-  if (meta.childNodes.length > 0) tick.append(meta);
+  const m = meta(it);
+  if (m.childNodes.length > 0) tick.append(m);
+  // A long press starts selecting, with this item picked.
+  let timer = null;
+  let from = null;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  tick.addEventListener('pointerdown', (e) => {
+    pressed = false;
+    from = { x: e.clientX, y: e.clientY };
+    stop();
+    timer = setTimeout(() => { pressed = true; startSelecting(it.name); }, 550);
+  });
+  tick.addEventListener('pointermove', (e) => {
+    if (timer && from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) stop();
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) tick.addEventListener(ev, stop);
+  tick.addEventListener('contextmenu', (e) => e.preventDefault());
   tick.addEventListener('click', () => {
+    if (pressed) { pressed = false; return; }
     push('check', { names: [it.name] });
     toast(TEXT.boughtOne(it.name), { label: TEXT.undo, run: () => push('uncheck', { names: [it.name] }) });
   });
@@ -191,13 +236,117 @@ function openRow(it) {
   del.setAttribute('aria-label', TEXT.remove(it.name));
   del.addEventListener('click', () => {
     push('remove', { names: [it.name] });
-    toast(TEXT.removedOne(it.name), {
-      label: TEXT.undo,
-      run: () => push('add', { items: [{ name: it.name, quantity: it.quantity, category: it.categoryId === null ? '' : String(it.categoryId), buy_on: it.buyOn, private: it.private }] }),
-    });
+    toast(TEXT.removedOne(it.name), { label: TEXT.undo, run: () => push('add', { items: [asNew(it)] }) });
   });
   li.append(tick, del);
   return li;
+}
+
+const asNew = (it) => ({ name: it.name, quantity: it.quantity, category: it.categoryId === null ? '' : String(it.categoryId), buy_on: it.buyOn, private: it.private });
+
+// A row in select mode: tapping picks it, the whole row is the target.
+function selectRow(it) {
+  const li = el('li', selected.has(it.name) ? 'selected' : '');
+  li.dataset.name = it.name;
+  const row = el('button', 'pick');
+  row.type = 'button';
+  row.setAttribute('aria-pressed', String(selected.has(it.name)));
+  row.append(el('span', 'check', selected.has(it.name) ? '✓' : ''), el('span', 'name', it.name));
+  const m = meta(it);
+  if (m.childNodes.length > 0) row.append(m);
+  row.addEventListener('click', () => {
+    if (selected.has(it.name)) selected.delete(it.name); else selected.add(it.name);
+    render();
+  });
+  li.append(row);
+  return li;
+}
+
+// A row in sort mode: a handle to drag, and up/down for touch and keyboards.
+function sortRow(it, i, items) {
+  const li = el('li');
+  li.dataset.name = it.name;
+  const handle = el('button', 'handle', '☰');
+  handle.type = 'button';
+  handle.setAttribute('aria-label', TEXT.handle(it.name));
+  handle.addEventListener('pointerdown', (e) => startDrag(e, li, handle));
+  const name = el('span', 'sortname');
+  name.append(el('span', 'name', it.name));
+  const sub = [it.quantity, it.buyOn ? showDate(it.buyOn) : ''].filter(Boolean).join(' · ');
+  if (sub) name.append(el('span', 'sub', sub));
+  const step = (dir) => {
+    const names = items.map((x) => x.name);
+    focusAfter = `li[data-name="${CSS.escape(it.name)}"] .${dir < 0 ? 'up' : 'down'}`;
+    pushOrder(moveName(names, it.name, dir));
+  };
+  const up = el('button', 'move up', '▲');
+  up.type = 'button';
+  up.disabled = i === 0;
+  up.setAttribute('aria-label', TEXT.up(it.name));
+  up.addEventListener('click', () => step(-1));
+  const down = el('button', 'move down', '▼');
+  down.type = 'button';
+  down.disabled = i === items.length - 1;
+  down.setAttribute('aria-label', TEXT.down(it.name));
+  down.addEventListener('click', () => step(1));
+  li.append(handle, name, up, down);
+  return li;
+}
+
+// pushOrder queues the new order of the names of one group. Taps that follow
+// each other on the same names replace the order not sent yet.
+function pushOrder(names) {
+  const last = state.queue[state.queue.length - 1];
+  if (!syncing && last && last.type === 'order' && last.names.length === names.length && [...last.names].sort().join('\n') === [...names].sort().join('\n')) {
+    last.names = names;
+    save();
+    render();
+    return;
+  }
+  push('order', { names });
+}
+
+// Dragging: the row follows the finger by moving in its list; on release the
+// order of the list is the new order.
+function startDrag(e, li, handle) {
+  if (e.button !== undefined && e.button !== 0) return;
+  e.preventDefault();
+  const ul = li.parentElement;
+  drag = { li, ul, start: [...ul.children].map((x) => x.dataset.name) };
+  handle.setPointerCapture(e.pointerId);
+  li.classList.add('dragging');
+  const move = (ev) => {
+    if (ev.pointerType === 'mouse' && ev.buttons === 0) { end(); return; }
+    const y = ev.clientY;
+    if (y < 80) window.scrollBy(0, -12);
+    else if (y > window.innerHeight - 80) window.scrollBy(0, 12);
+    for (const other of ul.children) {
+      if (other === li) continue;
+      const r = other.getBoundingClientRect();
+      if (y > r.top && y < r.bottom) {
+        if (li.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) other.after(li); else other.before(li);
+        break;
+      }
+    }
+  };
+  // The drop can arrive at the handle, at the window or as a lost capture;
+  // whichever comes first ends the drag, once.
+  const events = ['pointerup', 'pointercancel', 'lostpointercapture'];
+  const end = () => {
+    handle.removeEventListener('pointermove', move);
+    for (const ev of events) { handle.removeEventListener(ev, end); window.removeEventListener(ev, end); }
+    window.removeEventListener('blur', end);
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    const names = [...d.ul.children].map((x) => x.dataset.name);
+    d.li.classList.remove('dragging');
+    renderLater = false;
+    if (!sameOrder(names, d.start)) pushOrder(names); else render();
+  };
+  handle.addEventListener('pointermove', move);
+  for (const ev of events) { handle.addEventListener(ev, end); window.addEventListener(ev, end); }
+  window.addEventListener('blur', end);
 }
 
 // A bought item goes back on the list with a tap (the undo of a tick).
@@ -221,12 +370,43 @@ function renderBought(list) {
   $('clear').textContent = TEXT.clear;
 }
 
-function renderCategorySelect() {
-  const sel = $('category');
-  const keep = sel.value;
-  sel.replaceChildren(Object.assign(el('option', '', TEXT.noCategory), { value: '' }),
-    ...state.categories.map((c) => Object.assign(el('option', '', c.name), { value: String(c.id) })));
-  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+function renderToolbar(list, day) {
+  void list; void day;
+  const n = currentGroups.reduce((sum, g) => sum + g.items.length, 0);
+  $('count').textContent = mode === 'select' ? '' : currentHidden > 0 ? TEXT.openLater(n, currentHidden) : TEXT.open(n);
+  $('select-toggle').setAttribute('aria-pressed', String(mode === 'select'));
+  $('sort-toggle').setAttribute('aria-pressed', String(mode === 'sort'));
+  $('az').hidden = mode !== 'sort';
+  $('selbar').hidden = mode !== 'select';
+  document.body.classList.toggle('selecting', mode === 'select');
+  if (mode === 'select') {
+    $('sel-count').textContent = TEXT.selected(selected.size);
+    for (const id of ['sel-date', 'sel-category', 'sel-bought', 'sel-delete']) $(id).disabled = selected.size === 0;
+  }
+}
+
+function setMode(m) {
+  mode = mode === m ? '' : m;
+  selected.clear();
+  render();
+}
+
+function startSelecting(name) {
+  mode = 'select';
+  selected.clear();
+  selected.add(name);
+  render();
+}
+
+// The items the selection means, as they are on the list now.
+function chosen() {
+  const list = view(state.server, state.queue, state.categories);
+  return list.open.filter((i) => selected.has(i.name));
+}
+
+// bulk queues one operation per 50 names, as the server takes no more.
+function bulk(type, names, fields = {}) {
+  for (const part of chunks(names, 50)) push(type, { names: part, ...fields });
 }
 
 function renderStatus() {
@@ -235,7 +415,7 @@ function renderStatus() {
   b.classList.toggle('pending', n > 0);
   if (n > 0) b.textContent = TEXT.toSync(n);
   else if (!state.synced) b.textContent = TEXT.notSynced;
-  else b.textContent = lastSync ? `${TEXT.synced} ${lastSync.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })}` : TEXT.synced;
+  else b.textContent = lastSync ? `${TEXT.synced} ${lastSync.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit', hour12: false })}` : TEXT.synced;
   if (needsLogin) b.textContent = TEXT.signIn;
   b.title = TEXT.syncNow;
 }
@@ -246,14 +426,16 @@ async function loadCategories() {
 }
 
 // leave is what a 401, or signing out, does: the list and the categories are
-// wiped from the phone at once and only the sign-in screen is left. The
-// queue stays, unseen, and is sent after the next sign-in (if it is the same
+// wiped from the phone at once and only the sign-in screen is left, whatever
+// was open (the add sheet, the pickers, select and sort mode). The queue
+// stays, unseen, and is sent after the next sign-in (if it is the same
 // account); caches of the service worker never held API data, and any that
 // did are emptied.
 function leave() {
   state = signedOut(state);
   needsLogin = true;
   ownerChecked = false;
+  forget();
   save();
   render();
   if (globalThis.caches) {
@@ -262,6 +444,17 @@ function leave() {
       for (const r of await c.keys()) if (new URL(r.url).pathname.startsWith('/api/')) await c.delete(r);
     }))).catch(() => { /* nothing to clean */ });
   }
+}
+
+// forget drops what the screens keep besides the list: the selection, the
+// modes, open sheets and the last category and day used in the add sheet.
+function forget() {
+  mode = '';
+  selected.clear();
+  for (const k of ['shopping.lastCategory', 'shopping.lastDate']) {
+    try { localStorage.removeItem(k); } catch { /* fine */ }
+  }
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
 }
 
 // checkOwner asks who is signed in, drops a copy that belongs to someone
@@ -276,6 +469,7 @@ async function checkOwner() {
   useLanguage(me.language || '');
   const r = reconcile(state, ownerKey(me));
   state = r.state;
+  if (r.wiped) forget();
   ownerChecked = true;
   save();
   render();
@@ -396,7 +590,7 @@ $('day-picker').addEventListener('change', (e) => {
 // Swiping the list changes the tab, the way a thumb moves.
 let touch = null;
 const main = $('open');
-main.addEventListener('touchstart', (e) => { touch = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
+main.addEventListener('touchstart', (e) => { if (mode === 'sort' || drag) return; touch = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
 main.addEventListener('touchend', (e) => {
   if (!touch) return;
   const dx = e.changedTouches[0].clientX - touch.x;
@@ -405,29 +599,54 @@ main.addEventListener('touchend', (e) => {
   if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) setTab(neighbour(currentTabs, tab, dx < 0 ? 1 : -1));
 }, { passive: true });
 
-// Adding
-$('toggle').addEventListener('click', () => {
-  const more = $('more');
-  more.hidden = !more.hidden;
-  $('toggle').setAttribute('aria-expanded', String(!more.hidden));
-  // On a category tab new items start in that category.
-  if (!more.hidden && /^\d+$/.test(tab)) $('category').value = tab;
+// Adding: the sheet behind the + stays open for several items in a row
+const addDialog = addSheet(LANG, {
+  ctx: () => ({ tab, filter, today: today(), categories: state.categories }),
+  onAdd: (items) => push('add', { items }),
 });
-$('add').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const problem = [validateName(f.name.value), validateQuantity(f.quantity.value), validateDate(f.buy_on.value)].find((p) => p !== '');
-  if (problem) {
-    toast({ name_empty: TEXT.enterName, name_long: TEXT.nameLong, qty_long: TEXT.qtyLong, date_bad: TEXT.badDate }[problem]);
-    return;
+const picker = pickSheet(LANG, { ctx: () => ({ today: today(), categories: state.categories }) });
+$('add-open').addEventListener('click', () => addDialog.open());
+
+// Select and sort
+$('select-toggle').addEventListener('click', () => setMode('select'));
+$('sort-toggle').addEventListener('click', () => setMode('sort'));
+$('sel-cancel').addEventListener('click', () => setMode('select'));
+$('sel-all').addEventListener('click', () => {
+  const all = currentGroups.flatMap((g) => g.items.map((i) => i.name));
+  if (all.every((n) => selected.has(n))) for (const n of all) selected.delete(n); else for (const n of all) selected.add(n);
+  render();
+});
+$('az').addEventListener('click', () => {
+  for (const g of currentGroups) {
+    const names = g.items.map((i) => i.name);
+    const sorted = sortedNames(names, LANG);
+    if (!sameOrder(names, sorted)) pushOrder(sorted);
   }
-  const category = f.category.value || (/^\d+$/.test(tab) && $('more').hidden ? tab : '');
-  push('add', { items: [{ name: f.name.value, quantity: f.quantity.value, category, buy_on: f.buy_on.value, private: f.private.checked }] });
-  f.name.value = '';
-  f.quantity.value = '';
-  f.buy_on.value = '';
-  f.private.checked = false;
-  f.name.focus();
+});
+async function setField(kind) {
+  const names = chosen().map((i) => i.name);
+  if (names.length === 0) return;
+  const changes = await picker.pick(kind);
+  if (!changes) return;
+  bulk('update', names, { changes });
+  toast(TEXT.changed(names.length));
+  setMode('select');
+}
+$('sel-date').addEventListener('click', () => setField('date'));
+$('sel-category').addEventListener('click', () => setField('category'));
+$('sel-bought').addEventListener('click', () => {
+  const names = chosen().map((i) => i.name);
+  if (names.length === 0) return;
+  bulk('check', names);
+  toast(TEXT.boughtMany(names.length), { label: TEXT.undo, run: () => bulk('uncheck', names) });
+  setMode('select');
+});
+$('sel-delete').addEventListener('click', () => {
+  const items = chosen();
+  if (items.length === 0) return;
+  bulk('remove', items.map((i) => i.name));
+  toast(TEXT.removedMany(items.length), { label: TEXT.undo, run: () => { for (const part of chunks(items.map(asNew), 50)) push('add', { items: part }); } });
+  setMode('select');
 });
 $('clear').addEventListener('click', () => push('clear', /^\d+$/.test(tab) ? { category: tab } : {}));
 $('signin').addEventListener('click', () => { location.href = loginURL('/'); });
@@ -445,16 +664,20 @@ if ('serviceWorker' in navigator) {
 }
 
 document.documentElement.lang = LANG;
-$('private-text').textContent = TEXT.private;
 $('title').textContent = TEXT.title;
 $('signin-title').textContent = TEXT.signInTitle;
 $('signin-text').textContent = TEXT.signInText;
 $('signin').textContent = TEXT.signIn;
-if (LANG === 'en') {
-  $('name').placeholder = 'Add an item';
-  $('quantity').placeholder = 'Quantity';
-  $('toggle').setAttribute('aria-label', 'More');
-}
+$('add-open').setAttribute('aria-label', TEXT.addItem);
+$('select-toggle').textContent = TEXT.select;
+$('sort-toggle').textContent = TEXT.sort;
+$('az').textContent = TEXT.az;
+$('sel-cancel').setAttribute('aria-label', TEXT.cancel);
+$('sel-all').textContent = TEXT.selectAll;
+$('sel-date').textContent = TEXT.setDate;
+$('sel-category').textContent = TEXT.setCategory;
+$('sel-bought').textContent = TEXT.setBought;
+$('sel-delete').textContent = TEXT.setDelete;
 const cats = categoryScreen(LANG, { onChange: () => { loadCategories().then(() => { save(); sync(); }); } });
 const account = accountScreen(LANG, { onCategories: () => cats.open(), onLanguage: (lang) => useLanguage(lang), onGone: (why) => {
   if (why === 'signout') { leave(); return; }

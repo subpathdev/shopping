@@ -229,3 +229,59 @@ func TestTickNeverFailsOnSize(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 }
+
+func TestUpdateAndOrderOperationsAreIdempotent(t *testing.T) {
+	e := setup(t)
+	s := newSync(t, e)
+	_, err := s.Apply(ctx, []shopping.Operation{shopping.AddOperation(opID(t, "op-00000001"), []shopping.NewItem{
+		newItem(t, "milk", "", "Aldi", ""), newItem(t, "bread", "", "Aldi", ""), newItem(t, "butter", "", "Aldi", ""),
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "added at the end, in order", listText(t, e), "Supermarkt: milk @Supermarkt; bread @Supermarkt; butter @Supermarkt || ")
+
+	order := []shopping.Operation{shopping.OrderOperation(opID(t, "op-00000002"), names(t, "butter", "milk", "bread"))}
+	for i := 0; i < 2; i++ {
+		res, err := s.Apply(ctx, order)
+		if err != nil || len(res) != 1 || res[0].Rejected != nil {
+			t.Fatal(res, err)
+		}
+		if i == 0 && !res[0].Changed || i == 1 && !res[0].Duplicate {
+			t.Errorf("run %d: %+v", i, res[0])
+		}
+		eq(t, "after the order", listText(t, e), "Supermarkt: butter @Supermarkt; milk @Supermarkt; bread @Supermarkt || ")
+	}
+
+	// A later item goes to the end, not into the sorted places.
+	if _, err := s.Apply(ctx, []shopping.Operation{shopping.AddOperation(opID(t, "op-00000003"), []shopping.NewItem{newItem(t, "jam", "", "Aldi", "")})}); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "new item last", listText(t, e), "Supermarkt: butter @Supermarkt; milk @Supermarkt; bread @Supermarkt; jam @Supermarkt || ")
+
+	// Naming only some items keeps the others where they are.
+	if _, err := s.Apply(ctx, []shopping.Operation{shopping.OrderOperation(opID(t, "op-00000004"), names(t, "jam", "butter"))}); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "two swapped", listText(t, e), "Supermarkt: jam @Supermarkt; milk @Supermarkt; bread @Supermarkt; butter @Supermarkt || ")
+
+	// Update sets a date for several at once, and an empty one clears it.
+	day := date(t, "2026-12-20")
+	up := shopping.ItemChanges{Names: names(t, "jam", "milk"), BuyOn: &day}
+	if _, err := s.Apply(ctx, []shopping.Operation{shopping.UpdateOperation(opID(t, "op-00000005"), up)}); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "dated", listText(t, e), "Supermarkt: jam @Supermarkt on 2026-12-20; milk @Supermarkt on 2026-12-20; bread @Supermarkt; butter @Supermarkt || ")
+	none := shopping.Date{}
+	clr := shopping.ItemChanges{Names: names(t, "jam"), BuyOn: &none}
+	if _, err := s.Apply(ctx, []shopping.Operation{shopping.UpdateOperation(opID(t, "op-00000006"), clr)}); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "cleared", listText(t, e), "Supermarkt: jam @Supermarkt; milk @Supermarkt on 2026-12-20; bread @Supermarkt; butter @Supermarkt || ")
+
+	// An update with nothing to change is refused for good.
+	res, err := s.Apply(ctx, []shopping.Operation{shopping.UpdateOperation(opID(t, "op-00000007"), shopping.ItemChanges{Names: names(t, "jam")})})
+	if err != nil || len(res) != 1 || !errors.Is(res[0].Rejected, shopping.ErrInvalid) {
+		t.Fatal(res, err)
+	}
+}

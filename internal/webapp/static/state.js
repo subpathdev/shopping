@@ -113,6 +113,35 @@ export function applyOp(list, op, categories = []) {
         if (i >= 0) next.open.push(next.bought.splice(i, 1)[0]);
       }
       break;
+    case 'update': {
+      // The fields that are present are set on the open items the names mean;
+      // an empty one clears. An unknown category leaves the item as it is, the
+      // way the server refuses it.
+      const ch = op.changes || {};
+      const cat = 'category' in ch ? resolve(categories, ch.category) : null;
+      const skip = 'category' in ch && clean(ch.category) !== '' && cat === null;
+      for (const n of op.names || []) {
+        for (const o of next.open) {
+          if (key(o.name) !== key(n) || skip) continue;
+          if ('category' in ch) Object.assign(o, cat ? { category: cat.name, categoryId: cat.id } : { category: '', categoryId: null });
+          if ('buy_on' in ch) o.buyOn = ch.buy_on || '';
+          if ('quantity' in ch) o.quantity = clean(ch.quantity);
+        }
+      }
+      break;
+    }
+    case 'order': {
+      // The named items take, in the new order, the places they hold now, so
+      // every other item stays where it is.
+      const idx = [];
+      for (const n of op.names || []) {
+        const i = next.open.findIndex((o) => key(o.name) === key(n));
+        if (i >= 0 && !idx.includes(i)) idx.push(i);
+      }
+      const moved = idx.map((i) => next.open[i]);
+      idx.sort((a, b) => a - b).forEach((slot, k) => { next.open[slot] = moved[k]; });
+      break;
+    }
     case 'remove':
       for (const n of op.names || []) {
         next.open = next.open.filter((o) => key(o.name) !== key(n));
@@ -188,8 +217,8 @@ export function inTab(item, tab) {
 }
 
 // shown lays out one tab: the open items due within the day filter, grouped
-// by category (one group when a category tab is open), by date inside a group
-// with the undated last, overdue marked; hidden is how many open items of the
+// by category (one group when a category tab is open), in the household's
+// order inside a group, overdue marked; hidden is how many open items of the
 // tab the day filter keeps out.
 export function shown(list, filter, tab, day = today()) {
   const lim = limit(filter, day);
@@ -204,8 +233,9 @@ export function shown(list, filter, tab, day = today()) {
     }
     g.items.push({ ...it, overdue: it.buyOn !== '' && it.buyOn < day });
   }
+  // Groups follow the categories; inside a group the list keeps the order of
+  // the household (set by hand, new items last), not the date.
   out.sort((a, b) => (a.categoryId ?? Infinity) - (b.categoryId ?? Infinity));
-  for (const g of out) g.items.sort((a, b) => (a.buyOn || '9999-99-99').localeCompare(b.buyOn || '9999-99-99'));
   return { groups: out, hidden: open.length - visible.length };
 }
 
@@ -244,6 +274,50 @@ export function badOperation(message) {
 // results of a sync.
 export function unknownCategories(results) {
   return (results || []).flatMap((r) => (r.added || []).map((a) => a.unknown_category).filter(Boolean));
+}
+
+// parseNames splits what was typed or pasted into names: lines, commas and
+// semicolons separate them. Empty ones go, and so does a repeat of a name.
+export function parseNames(text) {
+  const seen = new Set();
+  const out = [];
+  for (const part of String(text || '').split(/[\n\r,;]+/)) {
+    const n = clean(part);
+    if (n === '' || seen.has(key(n))) continue;
+    seen.add(key(n));
+    out.push(n);
+  }
+  return out;
+}
+
+// chunks cuts a list into parts of at most n, as the server takes at most 50
+// names or items in one operation.
+export function chunks(list, n) {
+  const out = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
+
+// moveName moves one name one step up (-1) or down (+1) in a list of names,
+// or returns the list as it was at the ends.
+export function moveName(names, name, step) {
+  const i = names.indexOf(name);
+  const j = i + step;
+  if (i < 0 || j < 0 || j >= names.length) return names;
+  const out = names.slice();
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+// sortedNames orders names alphabetically, ignoring case and accents the way
+// the language does.
+export function sortedNames(names, lang) {
+  return names.slice().sort((a, b) => a.localeCompare(b, lang, { sensitivity: 'base' }));
+}
+
+// sameOrder reports whether two lists hold the same names in the same order.
+export function sameOrder(a, b) {
+  return a.length === b.length && a.every((n, i) => n === b[i]);
 }
 
 // pickLanguage chooses the language of the screen: the member's saved one

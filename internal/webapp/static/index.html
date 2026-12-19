@@ -13,8 +13,11 @@
 <body>
 <header>
   <h1 id="title">Einkauf</h1>
-  <button id="account-open" type="button"></button>
-  <button id="status" type="button" aria-live="polite">…</button>
+  <div id="head-actions">
+    <button id="account-open" type="button"></button>
+    <button id="status" type="button" aria-live="polite">…</button>
+    <button id="add-open" type="button" aria-label="Artikel hinzufügen">+</button>
+  </div>
 </header>
 
 <nav id="days" aria-label="Tag">
@@ -27,6 +30,15 @@
 </nav>
 
 <div id="tabs" role="tablist" aria-label="Kategorie"></div>
+
+<div id="toolbar">
+  <span id="count" aria-live="polite"></span>
+  <span id="modes">
+    <button id="az" type="button" hidden>A–Z</button>
+    <button id="select-toggle" type="button" aria-pressed="false">Auswählen</button>
+    <button id="sort-toggle" type="button" aria-pressed="false">Sortieren</button>
+  </span>
+</div>
 
 <main id="open" aria-live="polite"></main>
 
@@ -42,23 +54,19 @@
   <button id="clear" type="button">Erledigte entfernen</button>
 </details>
 
-<form id="add" autocomplete="off">
-  <div id="more" hidden>
-    <label class="sr" for="quantity">Menge</label>
-    <input id="quantity" name="quantity" placeholder="Menge" maxlength="40">
-    <label class="sr" for="category">Kategorie</label>
-    <select id="category" name="category"></select>
-    <label class="sr" for="buy_on">Kaufen am</label>
-    <input id="buy_on" name="buy_on" type="date">
-    <label id="private-label"><input id="private" name="private" type="checkbox"> <span id="private-text">Nur für mich</span></label>
+<div id="selbar" hidden>
+  <div id="sel-info">
+    <button id="sel-cancel" type="button" aria-label="Abbrechen">✕</button>
+    <span id="sel-count"></span>
+    <button id="sel-all" type="button">Alle</button>
   </div>
-  <div id="line">
-    <button id="toggle" type="button" aria-expanded="false" aria-label="Mehr">⋯</button>
-    <label class="sr" for="name">Artikel</label>
-    <input id="name" name="name" placeholder="Artikel hinzufügen" enterkeyhint="done" required maxlength="100">
-    <button id="submit" type="submit">+</button>
+  <div id="sel-actions">
+    <button id="sel-date" type="button">Datum</button>
+    <button id="sel-category" type="button">Kategorie</button>
+    <button id="sel-bought" type="button">Gekauft</button>
+    <button id="sel-delete" type="button" class="danger">Löschen</button>
   </div>
-</form>
+</div>
 
 <div id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-action" type="button" hidden></button></div>
 <script type="module" src="/app.js"></script>

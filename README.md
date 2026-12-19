@@ -49,12 +49,12 @@ names per language) and ADR-0028 (HTTP API and offline-first PWA).
 - **Language:** answers use the `language` of the call, else the default
   (`DEFAULT_LANGUAGE`, `de`); a category without a name in it falls back to the
   default, then to any name.
-- **Limits:** 50 items or names per call, 100 operations per sync, 100
+- **Limits:** 50 items or names per call (200 names for `order`), 100 operations per sync, 100
   categories. Adding is refused (with what to do) when there are more than 500
   open or 500 bought items; ticking, undoing and removing are never refused
   for size, so a queued tick is not lost.
 - **Queued operations match exactly:** an operation from the web app's queue
-  (`check`, `uncheck`, `remove` over `POST /api/v1/sync`) names an item the phone
+  (`check`, `uncheck`, `remove`, `update`, `order` over `POST /api/v1/sync`) names an item the phone
   saw, so it matches the exact name only (ignoring case), never a part of
   another name. The forgiving substring rule is for people and Claude.
 - **`clear_bought`** archives (hides) bought items, optionally of one category;
@@ -153,14 +153,15 @@ mode there is none. A write must be `application/json` and must not come from an
 (`Origin` and `Sec-Fetch-Site`), so a web page of another site cannot write to it.
 
 - `GET /api/v1/list?category=&on_or_before=&language=&include_bought=` returns
-  the open items grouped by category (display name in `language` plus the ID,
-  then by buy-on date, overdue ones marked), and the bought ones on request.
+  the open items grouped by category (display name in `language` plus the ID),
+  in the household's own order inside a group (see List order), overdue ones
+  marked, and the bought ones on request.
   `category` is a name or alias in any language, or the ID; `on_or_before` also
   returns the undated items.
 - `GET /api/v1/categories?language=` returns the categories with ID, display
   name and aliases.
 - `POST /api/v1/sync` applies a queue of operations (`add`, `check`, `uncheck`,
-  `remove`, `clear`), each with an ID the client chose, and returns one result per
+  `remove`, `update`, `order`, `clear`), each with an ID the client chose, and returns one result per
   operation and the list including the bought items. An operation is applied
   at most once, ever (the last 10000 IDs are remembered), so a client that
   lost the answer sends the whole queue again; the repeats come back as
@@ -170,8 +171,11 @@ mode there is none. A write must be `application/json` and must not come from an
   gets none. For a changed quantity, category or buy-on date the later
   operation wins: `add` for an open name replaces them. `uncheck` puts
   a bought item back on the list (the undo of `check`; the name is open then, so
-  repeating it changes nothing). `update_items` is a tool for Claude and has
-  no operation; a phone re-adds the item.
+  repeating it changes nothing). `update` sets `changes` (`category`,
+  `buy_on`, `quantity`; a field that is absent stays, an empty one clears) on the
+  open items of 1 to 50 exact `names`; the phone uses it to change several items at
+  once. `order` puts the open items of 1 to 200 exact `names` in that order (see
+  List order).
 - `GET /healthz` answers `ok`.
 
 | Variable | Default | Meaning |
@@ -190,6 +194,31 @@ mode there is none. A write must be `application/json` and must not come from an
 After changing the spec, run `go generate ./...`; CI fails if the generated
 code is out of date.
 
+### List order
+
+The household has one manual order of its open items, the "shop route". Every
+item has a `position` (migration 4); only the order of positions means
+something and no API ever shows a number.
+
+- A new item gets the next position when it is stored, so it goes to the end of
+  its category. Existing items keep what the list showed before the migration
+  (category, then date with the undated last).
+- Inside a category the list, `list_items` and the web app show items by
+  position. The date is shown, but it does not sort.
+- `order` takes the names of a group in the order they should have. The named items
+  take, in that order, the positions they hold now; every item that is not
+  named keeps its position. So repeating it changes nothing (and it is applied
+  once per operation ID anyway), a queue sent twice is harmless, and two members
+  who sort the same category end in the order of the later operation.
+- **Private items:** a member sends and receives only the items they may see.
+  `order` can only name those, and the positions of what a member cannot see do
+  not move, so nobody learns the position, the existence or the count of a private
+  item of someone else. A private item can sit between two shared ones only in
+  its owner's view, never as a gap in anyone else's.
+- The web app sorts in "Sort" mode (drag by the handle, or up and down buttons
+  that work without dragging), plus an A-Z action per group. Taps on up and down
+  in a row replace the order not sent yet instead of queueing one operation each.
+
 ## Web app
 
 `/` on the API port is a small installable page for use in the shop. Open it
@@ -199,11 +228,27 @@ new version replaces the old one).
 
 - It keeps the last list and the categories from the server and a **queue of
   changes** in the phone's local storage. A tap on an item (bought), the ×
-  (remove), adding an item (name, quantity, category, buy-on date) and "Clear
-  bought" apply at once to what you see and join the queue.
+  (remove), adding items and "Clear bought" apply at once to what you see and
+  join the queue.
+- **The list has the whole screen** and scrolls as a normal page; the counts
+  are in the tabs and in a line above the list, and the "Bought" section at the
+  end opens and closes and can be reached to the last row.
+- **Adding:** the + at the top right opens the add sheet (name, quantity,
+  category, buy-on day with chips Today, Tomorrow, a date or any day, and "Only
+  for me"). Category and day start as the open category tab and the day filter
+  (else as last used). The sheet stays open after "Add": name and quantity are
+  cleared, category, day and the private flag stay, so several items go in
+  one after another. Pasted lines or comma separated names make several items with the
+  same settings (the quantity only goes to a single item). "Done" closes it.
+- **Select:** the Select button, or a long press on an item, picks several
+  items; a bar sets their date, category, bought or deletes them in one go.
+  These are the `update`, `check` and `remove` operations in parts of 50, so
+  they work offline like everything else.
+- **Sort:** the Sort button shows a handle and up/down buttons per item to sort
+  the route by hand (see List order), and A-Z.
 - **Signed out shows nothing:** when the API answers 401, or after "Sign out",
   the list and the categories are wiped from the phone at once and only the
-  sign-in screen is left (no items, counts or names). The unsent queue stays,
+  sign-in screen is left (no items, counts or names; select and sort mode, the add sheet and the pickers are closed too). The unsent queue stays,
   unseen, and goes out after the next sign-in. The local copy belongs to the
   account (subject and household of `/api/v1/me`): it is checked before anything
   is sent or shown, and a copy of another account, or one from before accounts were
@@ -253,7 +298,7 @@ batch calls (1 to 50 items or names):
 | Tool | What it does |
 | :--- | :--- |
 | `add_items` | Adds `{name, quantity?, category?, buy_on?}`. An item already open is `already_listed`; a quantity, category or date passed for it replaces the old one (`updated`). An unknown category still adds the item, without one, and reports `unknown_category` with the known categories |
-| `list_items` | Read-only. Open items by category (name in `language`, plus the ID), then by buy-on date, overdue marked; `category`, `on_or_before` (also returns undated items) and `include_bought` |
+| `list_items` | Read-only. Open items by category (name in `language`, plus the ID), in the household's order inside a category, overdue marked; `category`, `on_or_before` (also returns undated items) and `include_bought` |
 | `list_categories` | Read-only. The categories with ID, display name and aliases in `language` |
 | `save_category` | Creates a category from `names` (language tag to names, first is the display name), or with `category` adds names, aliases or a language. A name of another category is refused |
 | `check_items` | Marks matching open items as bought |

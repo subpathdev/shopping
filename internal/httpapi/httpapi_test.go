@@ -273,3 +273,39 @@ func TestNoCallerNoAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateAndOrderOverTheWire(t *testing.T) {
+	h := newHandler(shoppingtest.Seeded())
+	code, out := do(t, h, "POST", "/api/v1/sync", `{"operations":[
+		{"id":"op-000001","type":"add","items":[{"name":"milk"},{"name":"bread"},{"name":"butter"}]},
+		{"id":"op-000002","type":"order","names":["butter","milk","bread"]},
+		{"id":"op-000003","type":"update","names":["milk","bread"],"changes":{"buy_on":"2026-12-20","quantity":"2"}},
+		{"id":"op-000004","type":"update","names":["milk"],"changes":{}}]}`)
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	r := arr(out["results"])
+	for i, want := range []string{"applied", "applied", "applied", "rejected"} {
+		if at(r, i)["status"] != want {
+			t.Errorf("operation %d: %v", i+1, at(r, i))
+		}
+	}
+	// A date that is no date is a 400 that names the operation, as for add.
+	if code, out := do(t, h, "POST", "/api/v1/sync", `{"operations":[{"id":"op-000009","type":"update","names":["bread"],"changes":{"buy_on":"soon"}}]}`); code != 400 || !strings.HasPrefix(out["error"].(string), "operation 1:") {
+		t.Errorf("bad date: %d %v", code, out)
+	}
+	if m := arr(at(r, 1)["matched"]); at(m, 0)["outcome"] != "ordered" {
+		t.Errorf("order outcome: %v", at(r, 1))
+	}
+	list, _ := out["list"].(map[string]any)
+	items := arr(at(arr(list["open"]), 0)["items"])
+	var names []string
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		str := func(k string) string { v, _ := m[k].(string); return v }
+		names = append(names, str("name")+"/"+str("buy_on")+"/"+str("quantity"))
+	}
+	if got := strings.Join(names, ","); got != "butter//,milk/2026-12-20/2,bread/2026-12-20/2" {
+		t.Errorf("list: %s", got)
+	}
+}

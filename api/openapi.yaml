@@ -442,7 +442,7 @@ components:
         category: { type: string, description: Display name, or a text for no category yet. }
         items:
           type: array
-          description: By buy-on date, the undated last.
+          description: In the household's manual order (new items last); the date does not sort.
           items: { $ref: "#/components/schemas/ListedItem" }
     List:
       type: object
@@ -537,7 +537,7 @@ components:
           items: { $ref: "#/components/schemas/Category" }
     OperationType:
       type: string
-      enum: [add, check, uncheck, remove, clear]
+      enum: [add, check, uncheck, remove, update, order, clear]
     Operation:
       type: object
       required: [id, type]
@@ -553,12 +553,25 @@ components:
         names:
           type: array
           description: >-
-            For check, uncheck (a bought item goes back on the list) and
-            remove, 1 to 50, as a person says them.
+            For check, uncheck (a bought item goes back on the list), remove
+            and update, 1 to 50, as a person says them. For order, 1 to 200
+            exact names of open items in the order they should have.
           items: { type: string }
+        changes:
+          $ref: "#/components/schemas/ItemChanges"
         category:
           type: string
           description: For clear, only the bought items of this category; default all.
+    ItemChanges:
+      type: object
+      description: >-
+        For update: the fields to set on every open item the names mean. A field
+        that is absent stays; an empty one clears it (no date, no category, no
+        quantity). At least one must be present.
+      properties:
+        category: { type: string, description: A name, alias or the ID; empty for no category. }
+        buy_on: { type: string, description: YYYY-MM-DD; empty for whenever. }
+        quantity: { type: string }
     SyncRequest:
       type: object
       required: [operations]
@@ -580,7 +593,7 @@ components:
       required: [name, outcome]
       properties:
         name: { type: string }
-        outcome: { type: string, enum: [checked, removed, already_bought, not_found, ambiguous] }
+        outcome: { type: string, enum: [checked, removed, updated, reopened, ordered, unchanged, already_open, already_bought, not_found, ambiguous, not_yours, unknown_category] }
         items:
           type: array
           description: The items changed; for ambiguous the candidates.
