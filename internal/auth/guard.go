@@ -11,7 +11,13 @@ import (
 // must be JSON, which a cross-site form or a "simple" fetch cannot send
 // without a preflight, and must not come from another origin. It closes the
 // cross-site write of the review of 2026-12-17 (finding 1). Reads pass.
-func WriteGuard(next http.Handler) http.Handler {
+func WriteGuard(next http.Handler) http.Handler { return guard(next, true) }
+
+// OriginGuard is WriteGuard without the demand for a JSON body, for a write
+// that has no body, like signing out: it still refuses cross-site requests.
+func OriginGuard(next http.Handler) http.Handler { return guard(next, false) }
+
+func guard(next http.Handler, needJSON bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -29,7 +35,7 @@ func WriteGuard(next http.Handler) http.Handler {
 			return
 		}
 		// A DELETE has no body, and a cross-site one needs a preflight anyway.
-		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); needJSON && r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
 			WriteJSONError(w, http.StatusUnsupportedMediaType, "send the body as application/json")
 			return
 		}
