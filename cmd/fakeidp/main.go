@@ -40,12 +40,14 @@ func main() {
 	client := flag.String("client", "shopping", "client id")
 	secret := flag.String("secret", "", "client secret (empty: public client)")
 	var us users
+	endSession := flag.Bool("end-session", false, "advertise an end_session_endpoint, like Pocket ID")
 	flag.Var(&us, "user", "sub:name:group,group (the first is the default; repeatable)")
 	flag.Parse()
 	if len(us) == 0 {
 		us = users{{Sub: "jan", Name: "Jan", Groups: []string{"shopping"}}}
 	}
 	s := fakeidp.New(*client, *secret, us...)
+	s.EndSession = *endSession
 	s.Issuer = *issuer
 	if s.Issuer == "" {
 		s.Issuer = "http://" + *addr

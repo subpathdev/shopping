@@ -38,12 +38,16 @@ async function call(method, path, body) {
 
 // signOut ends the session on the server. Only a confirmed sign-out counts: if
 // the server did not say so, the person must not be told they are signed out.
+// When the identity provider is to end its session too, the server answers
+// with the address to go to next.
 export async function signOut(doCall = call) {
   try {
     const r = await doCall('POST', '/auth/logout', {});
-    return r.status === 204;
+    if (r.status === 204) return { ok: true, next: '' };
+    if (r.status === 200 && r.data && typeof r.data.redirect === 'string' && r.data.redirect.startsWith('http')) return { ok: true, next: r.data.redirect };
+    return { ok: false, next: '' };
   } catch {
-    return false;
+    return { ok: false, next: '' };
   }
 }
 
@@ -68,7 +72,13 @@ export function accountScreen(lang, { onLanguage, onGone, onCategories }) {
     const me = await call('GET', '/api/v1/me');
     if (me.status === 401) { dlg.append(e('p', t.signInFirst), button(t.signIn, () => { location.href = loginURL(location.pathname); })); return; }
     const who = e('h2', me.data.name);
-    dlg.append(who, button(t.signOut, async () => { if (await signOut()) { onGone('signout'); dlg.close(); } else alert(t.failed); }));
+    dlg.append(who, button(t.signOut, async () => {
+      const r = await signOut();
+      if (!r.ok) { alert(t.failed); return; }
+      onGone('signout');
+      dlg.close();
+      if (r.next) location.href = r.next;
+    }));
     if (!me.data.member) { dlg.append(e('p', t.noHousehold)); dlg.append(button(t.close, () => dlg.close())); return; }
     const owner = me.data.role === 'owner';
 

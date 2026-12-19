@@ -103,6 +103,7 @@ func (c *Config) loadOIDC(or func(key, def string) string, readFile func(string)
 	c.OIDC = auth.OIDCConfig{
 		Issuer: or("OIDC_ISSUER", ""), ClientID: or("OIDC_CLIENT_ID", ""), ClientSecret: or("OIDC_CLIENT_SECRET", ""),
 		PublicURL: or("PUBLIC_URL", ""), Group: or("OIDC_GROUP", "shopping"), GroupsClaim: or("OIDC_GROUPS_CLAIM", "groups"),
+		PostLogoutRedirectURL: or("OIDC_POST_LOGOUT_REDIRECT_URL", ""),
 	}
 	if f := or("OIDC_CLIENT_SECRET_FILE", ""); f != "" && c.OIDC.ClientSecret == "" {
 		b, err := readFile(f)

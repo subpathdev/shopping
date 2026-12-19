@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -36,6 +37,12 @@ type OIDCConfig struct {
 	// GroupsClaim is the claim that lists a user's groups (default groups).
 	Group       string
 	GroupsClaim string
+	// PostLogoutRedirectURL, when set, turns on signing out at the provider
+	// too (OIDC RP-initiated logout): it is where the provider sends the
+	// browser afterwards, and it must be registered at the provider as a
+	// logout callback URL of this client. Empty: sign-out ends only this
+	// app's session and the next login asks the provider to authenticate again.
+	PostLogoutRedirectURL string
 }
 
 const loginTTL = 10 * time.Minute
@@ -248,7 +255,7 @@ func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := o.clock.Now()
-	if err := o.sessions.SaveSession(ctx, hashToken(token), id, now, now.Add(SessionLifetime)); err != nil {
+	if err := o.sessions.SaveSession(ctx, hashToken(token), id, raw, now, now.Add(SessionLifetime)); err != nil {
 		o.log.Error("save session", "err", err.Error())
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -259,14 +266,58 @@ func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o *OIDC) logout(w http.ResponseWriter, r *http.Request) {
+	var hint string
 	if c, err := r.Cookie(cookieName); err == nil {
-		if err := o.sessions.DeleteSession(r.Context(), hashToken(c.Value)); err != nil {
+		h := hashToken(c.Value)
+		hint, _ = o.sessions.SessionIDToken(r.Context(), h)
+		if err := o.sessions.DeleteSession(r.Context(), h); err != nil {
 			o.log.Error("delete session", "err", err.Error())
 		}
 	}
+	// Our session and cookie go first, whatever the provider does after.
 	http.SetCookie(w, cookie(cookieName, "", o.secure, -time.Second))
+	// The next login asks for the passkey or password again (this is also the
+	// fallback when the provider is not told to end its own session).
 	http.SetCookie(w, cookie(signedOutCookie, "1", o.secure, signedOutTTL))
+	if next := o.endSessionURL(r.Context(), hint); next != "" {
+		// The browser must visit the provider itself to end its session there.
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"redirect": next})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endSessionURL is where the browser goes to end the session at the provider,
+// or "" if that is not set up: no post-logout address configured, or the
+// provider's discovery document has no end_session_endpoint.
+func (o *OIDC) endSessionURL(ctx context.Context, idTokenHint string) string {
+	if o.cfg.PostLogoutRedirectURL == "" {
+		return ""
+	}
+	p, err := o.discover(ctx)
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		EndSession string `json:"end_session_endpoint"`
+	}
+	if err := p.Claims(&meta); err != nil || meta.EndSession == "" {
+		o.log.Warn("the provider has no end_session_endpoint; signing out here only")
+		return ""
+	}
+	u, err := url.Parse(meta.EndSession)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	if idTokenHint != "" {
+		q.Set("id_token_hint", idTokenHint)
+	}
+	q.Set("client_id", o.cfg.ClientID)
+	q.Set("post_logout_redirect_uri", o.cfg.PostLogoutRedirectURL)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func (o *OIDC) refuse(w http.ResponseWriter, status int, msg string) {
