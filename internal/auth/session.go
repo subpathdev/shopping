@@ -19,7 +19,11 @@ var ErrNoSession = errors.New("no session")
 // SessionStore keeps the web sessions, defined by this package. Only the hash
 // of the cookie's token is stored.
 type SessionStore interface {
-	SaveSession(ctx context.Context, tokenHash string, id shopping.Identity, now, expires time.Time) error
+	// SaveSession stores a login; idToken is the provider's ID token, kept only
+	// to name the session when the provider is told to end it.
+	SaveSession(ctx context.Context, tokenHash string, id shopping.Identity, idToken string, now, expires time.Time) error
+	// SessionIDToken returns that ID token, or ErrNoSession.
+	SessionIDToken(ctx context.Context, tokenHash string) (string, error)
 	// Session returns the identity of a session that has not expired at now,
 	// or ErrNoSession.
 	Session(ctx context.Context, tokenHash string, now time.Time) (shopping.Identity, error)
@@ -31,6 +35,10 @@ const (
 	// SessionLifetime is how long a login lasts.
 	SessionLifetime = 30 * 24 * time.Hour
 	cookieName      = "shopping_session"
+	// signedOutCookie is set by an explicit sign-out and read by the next login,
+	// which then asks the identity provider to authenticate again.
+	signedOutCookie = "shopping_signed_out"
+	signedOutTTL    = 30 * 24 * time.Hour
 )
 
 func hashToken(t string) string {

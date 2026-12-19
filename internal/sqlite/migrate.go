@@ -144,6 +144,9 @@ WITH ranked AS (
 UPDATE items SET position = (SELECT rn FROM ranked WHERE ranked.id = items.id);
 CREATE INDEX items_position ON items (household_id, position);
 `,
+	// 5: the ID token of a login is kept with its session, only to hint the
+	// provider which session to end when the person signs out.
+	`ALTER TABLE session ADD COLUMN id_token TEXT NOT NULL DEFAULT '';`,
 }
 
 // migrateTo brings the database up to version n, in one transaction (Open

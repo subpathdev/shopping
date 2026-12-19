@@ -10,10 +10,19 @@ import (
 	"github.com/subpathdev/shopping/internal/shopping"
 )
 
-func (s *store) SaveSession(ctx context.Context, tokenHash string, id shopping.Identity, now, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO session (token_hash, subject, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-		tokenHash, id.Subject.String(), id.Name, formatTime(now), formatTime(expires))
+func (s *store) SaveSession(ctx context.Context, tokenHash string, id shopping.Identity, idToken string, now, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO session (token_hash, subject, name, id_token, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+		tokenHash, id.Subject.String(), id.Name, idToken, formatTime(now), formatTime(expires))
 	return err
+}
+
+func (s *store) SessionIDToken(ctx context.Context, tokenHash string) (string, error) {
+	var t string
+	err := s.db.QueryRowContext(ctx, "SELECT id_token FROM session WHERE token_hash = ?", tokenHash).Scan(&t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", auth.ErrNoSession
+	}
+	return t, err
 }
 
 func (s *store) Session(ctx context.Context, tokenHash string, now time.Time) (shopping.Identity, error) {

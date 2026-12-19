@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/subpathdev/shopping/internal/auth"
 	"github.com/subpathdev/shopping/internal/shopping"
 	"github.com/subpathdev/shopping/internal/shopping/shoppingtest"
 )
@@ -481,5 +482,27 @@ func TestPathWithQuestionMark(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionKeepsItsIDToken(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "s.db"))
+	sub, err := shopping.ParseSubject("sub-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	if err := s.SaveSession(ctx, "hash1", shopping.Identity{Subject: sub, Name: "Jan"}, "a.b.c", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SessionIDToken(ctx, "hash1"); err != nil || got != "a.b.c" {
+		t.Errorf("id token: %q %v", got, err)
+	}
+	if err := s.DeleteSession(ctx, "hash1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionIDToken(ctx, "hash1"); !errors.Is(err, auth.ErrNoSession) {
+		t.Errorf("after delete: %v", err)
 	}
 }

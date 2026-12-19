@@ -38,6 +38,8 @@ type Server struct {
 	// GroupsInIDToken false leaves the groups out of the ID token, so the
 	// client has to ask userinfo.
 	GroupsInIDToken bool
+	// EndSession advertises an end_session_endpoint, as Pocket ID does.
+	EndSession bool
 
 	users []User
 	key   *rsa.PrivateKey
@@ -45,6 +47,14 @@ type Server struct {
 	mu     sync.Mutex
 	codes  map[string]grant
 	tokens map[string]User // access token -> user, for userinfo
+	ended  []url.Values    // the end-session requests seen
+}
+
+// EndSessionRequests returns the query of every end-session request so far.
+func (s *Server) EndSessionRequests() []url.Values {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]url.Values(nil), s.ended...)
 }
 
 type grant struct {
@@ -99,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /.well-known/openid-configuration", s.discovery)
 	mux.HandleFunc("GET /jwks", s.jwks)
 	mux.HandleFunc("GET /authorize", s.authorize)
+	mux.HandleFunc("GET /end-session", s.endSession)
 	mux.HandleFunc("POST /token", s.token)
 	mux.HandleFunc("GET /userinfo", s.userinfo)
 	// For curl: choose who the browser is, and mint an MCP access token.
@@ -117,13 +128,28 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.ended = append(s.ended, r.URL.Query())
+	s.mu.Unlock()
+	if to := r.URL.Query().Get("post_logout_redirect_uri"); to != "" {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
+	_, _ = fmt.Fprintln(w, "signed out")
+}
+
 func (s *Server) discovery(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{
+	doc := map[string]any{
 		"issuer": s.Issuer, "authorization_endpoint": s.Issuer + "/authorize", "token_endpoint": s.Issuer + "/token",
 		"jwks_uri": s.Issuer + "/jwks", "userinfo_endpoint": s.Issuer + "/userinfo",
 		"response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"},
-	})
+	}
+	if s.EndSession {
+		doc["end_session_endpoint"] = s.Issuer + "/end-session"
+	}
+	writeJSON(w, doc)
 }
 
 func (s *Server) jwks(w http.ResponseWriter, _ *http.Request) {

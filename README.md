@@ -46,6 +46,12 @@ names per language) and ADR-0028 (HTTP API and offline-first PWA).
 - **Unknown category:** `add_items` still adds the item, without a category,
   and reports `unknown_category` with the known ones; `update_items` changes
   nothing for that item. Only `save_category` creates a category.
+- **Sign out** ends the session on the server and only then shows the signed-out
+  screen (if the server does not confirm, the app says it failed). It also sets a
+  cookie, so the next login sends `prompt=login&max_age=0` and the identity provider
+  asks for the passkey or password again (a shared phone); a first visit or an
+  expired session still uses single sign-on. The cookie is cleared by the next
+  successful login.
 - **Language:** answers use the `language` of the call, else the default
   (`DEFAULT_LANGUAGE`, `de`); a category without a name in it falls back to the
   default, then to any name.
@@ -100,6 +106,27 @@ Sessions are server-side (cookie `shopping_session`, only the hash is stored,
 (`auth.WriteGuard`). An account in the group but without a household can only
 redeem an invite (`/invite/<code>` in the web app); the first login on an empty
 service becomes the owner.
+
+**Signing out.** `POST /auth/logout` deletes the server session and the cookie,
+and the web app shows the signed-out screen only after the server confirmed
+(204 or 200). Two modes, by `OIDC_POST_LOGOUT_REDIRECT_URL`:
+
+- *Set* (for example `https://shopping.example/`): the provider's session is
+  ended too (RP-initiated logout). The service keeps the ID token of the login
+  with the session (column `session.id_token`, only used as `id_token_hint`),
+  reads `end_session_endpoint` from the provider's discovery document and answers
+  the logout with `{"redirect": "<end_session_endpoint>?id_token_hint=…&client_id=…&post_logout_redirect_uri=…"}`;
+  the app goes there and the provider sends the browser back to the URL. That
+  URL **must be registered at the provider**: in Pocket ID, the client's
+  *Logout callback URLs* (General, Advanced, Sign-out), exactly this value. If it is
+  not registered, Pocket ID stays on its own "Sign out?" page and the person stays
+  signed in at Pocket ID (the app is signed out anyway).
+- *Empty* (default), or the provider's discovery has no `end_session_endpoint`:
+  only this app's session ends, and a cookie makes the next login send
+  `prompt=login&max_age=0`, so the provider asks for the passkey or password again.
+
+After either, a reload shows the signed-out screen until the person taps Sign in;
+nothing logs in by itself.
 
 **MCP identity** (`MCP_IDENTITY`): `jwt` (default) checks the Bearer token
 against the provider (issuer, signature, audience `MCP_AUDIENCE`) and maps its
@@ -185,6 +212,7 @@ mode there is none. A write must be `application/json` and must not come from an
 | `DATA_DIR` | `data` | The database is `$DATA_DIR/shopping.db` |
 | `AUTH_MODE` | required | `oidc` (login) or `dev` (one fixed account, local development only) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` / `OIDC_CLIENT_SECRET_FILE`, `PUBLIC_URL` | required for `oidc` | The provider and this service's public base URL (callback `PUBLIC_URL/auth/callback`); the secret is never logged |
+| `OIDC_POST_LOGOUT_REDIRECT_URL` | empty | Turns on signing out at the provider too; where it sends the browser back to (register it as the client's logout callback URL) |
 | `OIDC_GROUP`, `OIDC_GROUPS_CLAIM` | `shopping`, `groups` | The access group and the claim that lists groups |
 | `MCP_IDENTITY`, `MCP_AUDIENCE`, `MCP_SUBJECT_HEADER`, `MCP_SUBJECT` | `jwt`, –, `X-Authenticated-Subject`, – | MCP identity mode and its settings (`jwt` needs the audience) |
 | `DEV_SUBJECT`, `DEV_NAME` | `dev`, `Dev` | The account of `AUTH_MODE=dev` |

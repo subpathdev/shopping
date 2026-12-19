@@ -50,7 +50,7 @@ func newLab(t *testing.T, extra map[string]string) *lab {
 		"OIDC_CLIENT_SECRET": "s3cret", "PUBLIC_URL": l.web.URL, "MCP_AUDIENCE": mcpAudience,
 	}
 	for k, v := range extra {
-		env[k] = v
+		env[k] = strings.ReplaceAll(v, "{PUBLIC}", l.web.URL)
 	}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
@@ -439,4 +439,136 @@ func TestTwoWritersReplayQueues(t *testing.T) {
 	if strings.Contains(beforeJan, "bread") {
 		t.Errorf("bread is back: %s", beforeJan)
 	}
+}
+
+// loginRedirect asks /auth/login without following the redirect and returns
+// the address it sends the browser to.
+func (b *browser) loginRedirect() *url.URL {
+	b.l.t.Helper()
+	c := &http.Client{Jar: b.c.Jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Get(b.l.web.URL + "/auth/login?return_to=%2F")
+	if err != nil {
+		b.l.t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	loc, err := res.Location()
+	if err != nil {
+		b.l.t.Fatalf("no redirect: %d %v", res.StatusCode, err)
+	}
+	return loc
+}
+
+func TestSignOutEndsTheSessionAndTheNextLoginAsksAgain(t *testing.T) {
+	l := newLab(t, nil)
+	jan := l.browser("jan")
+
+	// A first visit uses single sign-on: no prompt.
+	if q := jan.loginRedirect().Query(); q.Get("prompt") != "" || q.Get("max_age") != "" {
+		t.Errorf("first login: %v", q)
+	}
+	if code, _ := jan.signIn("/"); code != 200 {
+		t.Fatalf("sign in: %d", code)
+	}
+	if code, _ := jan.do("GET", "/api/v1/me", "", nil); code != 200 {
+		t.Fatalf("me: %d", code)
+	}
+
+	// The web app signs out with a POST that has no body and no content type;
+	// that must work (it once got 415 and left the session alive).
+	if code, _ := jan.do("POST", "/auth/logout", "", map[string]string{"Content-Type": ""}); code != 204 {
+		t.Fatalf("logout without a body: %d", code)
+	}
+	if code, _ := jan.do("GET", "/api/v1/me", "", nil); code != 401 {
+		t.Errorf("after logout: %d", code)
+	}
+	// ...but never across sites.
+	if code, _ := jan.do("POST", "/auth/logout", "", map[string]string{"Origin": "https://evil.example", "Content-Type": ""}); code != 403 {
+		t.Errorf("cross-site logout: %d", code)
+	}
+
+	// The next login must ask for the passkey or password again.
+	q := jan.loginRedirect().Query()
+	if q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+		t.Errorf("login after sign-out: %v", q)
+	}
+	// Once signed in again, single sign-on is back to normal.
+	if code, _ := jan.signIn("/"); code != 200 {
+		t.Fatalf("sign in again: %d", code)
+	}
+	if q := jan.loginRedirect().Query(); q.Get("prompt") != "" || q.Get("max_age") != "" {
+		t.Errorf("login after signing in again: %v", q)
+	}
+}
+
+func TestSignOutAtTheProvider(t *testing.T) {
+	logout := func(b *browser) (int, string) {
+		return b.do("POST", "/auth/logout", "", map[string]string{"Content-Type": ""})
+	}
+
+	t.Run("configured and advertised: the browser is sent to the provider", func(t *testing.T) {
+		l := newLab(t, map[string]string{"OIDC_POST_LOGOUT_REDIRECT_URL": "{PUBLIC}/"})
+		l.idp.EndSession = true
+		jan := l.browser("jan")
+		if code, _ := jan.signIn("/"); code != 200 {
+			t.Fatalf("sign in: %d", code)
+		}
+		code, body := logout(jan)
+		if code != 200 {
+			t.Fatalf("logout: %d %s", code, body)
+		}
+		next, _ := jsonField(t, body, "redirect").(string)
+		u, err := url.Parse(next)
+		if err != nil || u.Host != strings.TrimPrefix(l.ids.URL, "http://") || u.Path != "/end-session" {
+			t.Fatalf("redirect: %q", next)
+		}
+		q := u.Query()
+		if q.Get("client_id") != "shopping" || q.Get("post_logout_redirect_uri") != l.web.URL+"/" || strings.Count(q.Get("id_token_hint"), ".") != 2 {
+			t.Errorf("end-session query: %v", q)
+		}
+		// Our session is gone before the provider is even asked.
+		if code, _ := jan.do("GET", "/api/v1/me", "", nil); code != 401 {
+			t.Errorf("after logout: %d", code)
+		}
+		// Following it ends the session at the provider and comes back to the app.
+		res, err := jan.c.Get(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.Request.URL.String() != l.web.URL+"/" {
+			t.Errorf("came back to %s", res.Request.URL)
+		}
+		if got := l.idp.EndSessionRequests(); len(got) != 1 {
+			t.Errorf("end-session requests: %v", got)
+		}
+		// And no automatic login: the app still answers 401.
+		if code, _ := jan.do("GET", "/api/v1/me", "", nil); code != 401 {
+			t.Errorf("after coming back: %d", code)
+		}
+	})
+
+	t.Run("configured but the provider has no end_session_endpoint: fall back to prompt=login", func(t *testing.T) {
+		l := newLab(t, map[string]string{"OIDC_POST_LOGOUT_REDIRECT_URL": "{PUBLIC}/"})
+		jan := l.browser("jan")
+		_, _ = jan.signIn("/")
+		if code, _ := logout(jan); code != 204 {
+			t.Fatalf("logout: %d", code)
+		}
+		if q := jan.loginRedirect().Query(); q.Get("prompt") != "login" {
+			t.Errorf("login after sign-out: %v", q)
+		}
+	})
+
+	t.Run("advertised but not configured: sign out here only", func(t *testing.T) {
+		l := newLab(t, nil)
+		l.idp.EndSession = true
+		jan := l.browser("jan")
+		_, _ = jan.signIn("/")
+		if code, _ := logout(jan); code != 204 {
+			t.Fatalf("logout: %d", code)
+		}
+		if len(l.idp.EndSessionRequests()) != 0 {
+			t.Error("the provider was asked without being configured")
+		}
+	})
 }
