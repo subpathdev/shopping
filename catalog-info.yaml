@@ -9,6 +9,10 @@ metadata:
   annotations:
     github.com/project-slug: subpathdev/shopping
   tags: [go, mcp, sqlite, pwa]
+  links:
+    - url: https://shopping.home.subpath.de
+      title: Shopping list
+      type: tool
 spec:
   type: service
   lifecycle: experimental
