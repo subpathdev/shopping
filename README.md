@@ -350,6 +350,12 @@ item or name what happened, and `changed`.
 
 ## Development
 
+Run locally with one fixed account (never in production). The service exposes no Prometheus metrics.
+
+```bash
+AUTH_MODE=dev go run ./cmd/shopping
+```
+
 ```bash
 go vet ./... && go test -race ./...
 ```
