@@ -8,6 +8,7 @@ metadata:
   description: Shopping list service (ADR-0027, ADR-0028) - SQLite, MCP tools for Claude, an HTTP API and an offline-first web app for the shop.
   annotations:
     github.com/project-slug: subpathdev/shopping
+    backstage.io/techdocs-ref: dir:.
   tags: [go, mcp, sqlite, pwa]
   links:
     - url: https://shopping.home.subpath.de
